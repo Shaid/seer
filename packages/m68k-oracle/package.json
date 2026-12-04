@@ -1,0 +1,67 @@
+{
+  "name": "@seer-project/m68k-oracle",
+  "version": "0.1.0",
+  "description": "Routine-level 68k oracle: run an Amiga HUNK executable or a flat 68k image under musashi, one routine at a time, and diff it against a port \u2014 C core built on demand, TypeScript and Python clients",
+  "license": "AGPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Shaid/seer.git",
+    "directory": "packages/m68k-oracle"
+  },
+  "keywords": [
+    "amiga",
+    "68000",
+    "musashi",
+    "emulation",
+    "oracle",
+    "reverse-engineering"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/__tests__",
+    "csrc",
+    "bin",
+    "python",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "build-m68k-oracle": "./bin/build-m68k-oracle.mjs"
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run lint && npm test",
+    "pretest": "npm run build",
+    "test": "vitest run",
+    "lint": "eslint src/"
+  },
+  "dependencies": {
+    "@seer-project/amiga": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.1",
+    "typescript": "~6.0.2",
+    "vitest": "^3.2.0"
+  },
+  "homepage": "https://seer.shaid.net",
+  "bugs": {
+    "url": "https://github.com/Shaid/seer/issues"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}

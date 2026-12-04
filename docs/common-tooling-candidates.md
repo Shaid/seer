@@ -775,6 +775,25 @@ repos need it today. If the priority is lower-hanging, note that just
 — it's testable, portable, and needs no C toolchain — may deliver more value
 than sharing the harness.
 
+
+> **Update (2026-12-04): extracted as `@seer-project/m68k-oracle`.** The
+> verdict above was about decompressor harnesses. Since then, middilgard's
+> *routine* oracle has been generalised: one musashi core, a line protocol
+> and thin per-game bindings, which settles the "per-game entry and stop
+> predicate" concern. A corpus audit has also counted at least nine
+> independent 68k harnesses, across middilgard, crawl, vista, powermonger,
+> moonstone, strike, methanoid and kolbold.
+>
+> The package follows this section's own advice:
+> - the C core ships as source and is never a committed binary;
+> - musashi is fetched at a pinned commit by the `build-m68k-oracle` bin;
+> - the TypeScript client and the vector store are ordinary package code;
+> - a Python client serves the Python-first repos.
+>
+> Over the old harness it adds any number of hunks, `HUNK_OVERLAY`, flat
+> images at a fixed base, a configurable memory map, optional A4 with
+> register presets, CPU selection and bulk memory I/O. See
+> `packages/m68k-oracle/README.md`.
 ---
 
 ## 12. Byte-reader micro-helpers

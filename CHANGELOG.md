@@ -13,6 +13,30 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- `@seer-project/m68k-oracle` (new): runs a 68k program's own routines
+  under musashi, one at a time, and diffs them against a port. Each call from
+  the code is allowed or stubbed and logged, and custom-chip and CIA stores
+  are logged. Generalised from middilgard's routine oracle. With no new option
+  it keeps that harness's layout and protocol, and its verifiers give
+  identical output against the new core. New over that harness:
+  - any number of hunks, bounds-checked (the old loader overran past 8);
+  - `HUNK_OVERLAY` nodes, loaded resident;
+  - flat images at a fixed base;
+  - a configurable sentinel, stack, heap and memory size, with overlap
+    checks;
+  - optional A4 and per-game register presets;
+  - CPU type selection (68000-68040);
+  - bulk memory load and dump (`wfile`, `rfile`, `--load`) and unlimited
+    `wb` lines;
+  - indexed `JSR` decoding.
+
+  The C core ships as source and is built by the `build-m68k-oracle` bin,
+  which fetches musashi at a pinned commit. The package also has TypeScript
+  and Python clients, and the verifier vector store.
+- `@seer-project/amiga`: `parseHunkFile` reads `HUNK_OVERLAY` executables.
+  Each overlay node's hunks follow the root's, with `Hunk.overlayNode` set,
+  and the overlay table is skipped. `buildHunkExe(specs, overlays)` writes
+  overlay nodes for tests. `HUNK_OVERLAY` and `HUNK_BREAK` are exported.
 - `@seer-project/3ds` — `cwav.ts` (CWAV/BCWAV decoder: DSP-ADPCM, PCM8, PCM16,
   IMA-ADPCM to PCM16 per channel, `pcm16ChannelsToWav`) and `bcsar.ts` (CTR SDK
   sound archive: STRG names, INFO sounds/wave archives/banks/sound groups/files,

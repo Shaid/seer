@@ -151,3 +151,15 @@ OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR
 TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
 OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
+
+## Musashi 68000 core (`@seer-project/m68k-oracle`)
+
+`@seer-project/m68k-oracle` builds its C core against **Karl Stenerud's
+Musashi** (<https://github.com/kstenerud/musashi>), MIT licence. Musashi is
+not vendored or redistributed: `build-m68k-oracle` clones it at a pinned
+commit on the user's machine. Musashi's `softfloat/` code is John R. Hauser's
+SoftFloat 2, whose terms are in the header comments of `softfloat.h` and
+`softfloat.c`. Because the binary links both, anyone who redistributes a
+built `m68k-oracle` binary must include Musashi's notice (its `readme.txt`)
+and SoftFloat's terms.
+

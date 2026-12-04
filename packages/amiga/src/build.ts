@@ -15,6 +15,8 @@ import {
   HUNK_RELOC32,
   HUNK_SYMBOL,
   HUNK_END,
+  HUNK_OVERLAY,
+  HUNK_BREAK,
   type HunkType,
   type HunkReloc32,
   type HunkSymbol,
@@ -64,56 +66,84 @@ class Stream {
   }
 }
 
-export function buildHunkExe(specs: HunkSpec[]): Uint8Array {
+/**
+ * Builds a HUNK executable from `specs` (the root hunks). With `overlays`, a
+ * `HUNK_OVERLAY` follows the root and each entry becomes one overlay node: a
+ * nested `HUNK_HEADER` numbering its hunks on from the previous ones, the
+ * hunks, then `HUNK_BREAK`. The overlay table is a placeholder of zeros
+ * (readers skip it; its layout is linker-specific), so the result is not
+ * loadable by the real overlay manager.
+ */
+export function buildHunkExe(specs: HunkSpec[], overlays: HunkSpec[][] = []): Uint8Array {
   const s = new Stream();
   const paddedLongwords = (spec: HunkSpec) =>
     spec.type === 'BSS' ? 0 : Math.ceil((spec.payload?.length ?? 0) / 4);
+  const total = specs.length + overlays.reduce((n, o) => n + o.length, 0);
 
-  s.long(HUNK_HEADER);
-  s.long(0); // no resident library names
-  s.long(specs.length); // table_size
-  s.long(0); // first hunk
-  s.long(specs.length - 1); // last hunk
-  for (const spec of specs) {
-    const mem = spec.memLongwords ?? paddedLongwords(spec);
-    s.long(mem | (spec.chipMem ? MEMF_CHIP_FLAG : 0));
-  }
-
-  for (const spec of specs) {
-    const flag = spec.chipMem ? MEMF_CHIP_FLAG : 0;
-    if (spec.type === 'BSS') {
-      s.long(HUNK_BSS | flag);
-      s.long(spec.memLongwords ?? 0);
-    } else {
-      s.long((spec.type === 'CODE' ? HUNK_CODE : HUNK_DATA) | flag);
-      s.long(paddedLongwords(spec));
-      const padded = new Uint8Array(paddedLongwords(spec) * 4);
-      if (spec.payload) padded.set(spec.payload);
-      s.bytes(padded);
+  const header = (group: HunkSpec[], first: number) => {
+    s.long(HUNK_HEADER);
+    s.long(0); // no resident library names
+    s.long(total); // table_size
+    s.long(first); // first hunk
+    s.long(first + group.length - 1); // last hunk
+    for (const spec of group) {
+      const mem = spec.memLongwords ?? paddedLongwords(spec);
+      s.long(mem | (spec.chipMem ? MEMF_CHIP_FLAG : 0));
     }
+  };
 
-    if (spec.relocs?.length) {
-      s.long(HUNK_RELOC32);
-      for (const r of spec.relocs) {
-        s.long(r.offsets.length);
-        s.long(r.targetHunk);
-        for (const o of r.offsets) s.long(o);
+  const hunks = (group: HunkSpec[]) => {
+    for (const spec of group) {
+      const flag = spec.chipMem ? MEMF_CHIP_FLAG : 0;
+      if (spec.type === 'BSS') {
+        s.long(HUNK_BSS | flag);
+        s.long(spec.memLongwords ?? 0);
+      } else {
+        s.long((spec.type === 'CODE' ? HUNK_CODE : HUNK_DATA) | flag);
+        s.long(paddedLongwords(spec));
+        const padded = new Uint8Array(paddedLongwords(spec) * 4);
+        if (spec.payload) padded.set(spec.payload);
+        s.bytes(padded);
       }
-      s.long(0);
-    }
-    if (spec.symbols?.length) {
-      s.long(HUNK_SYMBOL);
-      for (const sym of spec.symbols) {
-        const nameLongwords = Math.ceil(sym.name.length / 4) || 1;
-        s.long(nameLongwords);
-        const nameBytes = new Uint8Array(nameLongwords * 4);
-        for (let i = 0; i < sym.name.length; i++) nameBytes[i] = sym.name.charCodeAt(i);
-        s.bytes(nameBytes);
-        s.long(sym.value);
+
+      if (spec.relocs?.length) {
+        s.long(HUNK_RELOC32);
+        for (const r of spec.relocs) {
+          s.long(r.offsets.length);
+          s.long(r.targetHunk);
+          for (const o of r.offsets) s.long(o);
+        }
+        s.long(0);
       }
-      s.long(0);
+      if (spec.symbols?.length) {
+        s.long(HUNK_SYMBOL);
+        for (const sym of spec.symbols) {
+          const nameLongwords = Math.ceil(sym.name.length / 4) || 1;
+          s.long(nameLongwords);
+          const nameBytes = new Uint8Array(nameLongwords * 4);
+          for (let i = 0; i < sym.name.length; i++) nameBytes[i] = sym.name.charCodeAt(i);
+          s.bytes(nameBytes);
+          s.long(sym.value);
+        }
+        s.long(0);
+      }
+      s.long(HUNK_END);
     }
-    s.long(HUNK_END);
+  };
+
+  header(specs, 0);
+  hunks(specs);
+  if (overlays.length) {
+    s.long(HUNK_OVERLAY);
+    s.long(overlays.length); // table size in longwords; the table holds one more
+    for (let i = 0; i <= overlays.length; i++) s.long(0);
+    let next = specs.length;
+    for (const node of overlays) {
+      header(node, next);
+      hunks(node);
+      s.long(HUNK_BREAK);
+      next += node.length;
+    }
   }
 
   return s.toUint8Array();

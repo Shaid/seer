@@ -32,6 +32,8 @@ export const HUNK_SYMBOL = 0x3f0;
 export const HUNK_DEBUG = 0x3f1;
 export const HUNK_END = 0x3f2;
 export const HUNK_HEADER = 0x3f3;
+export const HUNK_OVERLAY = 0x3f5;
+export const HUNK_BREAK = 0x3f6;
 
 const TYPE_MASK = 0x3fffffff;
 
@@ -66,6 +68,13 @@ export interface Hunk {
   relocs: HunkReloc32[];
   /** Decoded HUNK_SYMBOL entries following this hunk, if any. */
   symbols: HunkSymbol[];
+  /**
+   * Overlay node the hunk belongs to: absent for the root (resident) hunks,
+   * 1, 2, ... for the hunk groups that follow a `HUNK_OVERLAY` table, in file
+   * order. Hunk numbers carry on from the root's, as the overlay manager and
+   * `HUNK_RELOC32` targets count them.
+   */
+  overlayNode?: number;
 }
 
 /** True if `data` begins with the `HUNK_HEADER` magic (`000003F3`), i.e. is a HUNK executable/module. */
@@ -76,9 +85,15 @@ export function isHunkFile(data: Uint8Array): boolean {
 /**
  * Parse a HUNK_HEADER executable/relocatable module.
  *
- * Throws on an unrecognised in-stream tag (e.g. `HUNK_EXT`, `HUNK_LIB`,
- * `HUNK_OVERLAY`) rather than silently misparsing — a caller pointed at an
- * unfamiliar binary should get a clear error, not a truncated hunk list.
+ * Overlaid executables are read whole: the `HUNK_OVERLAY` table is skipped
+ * (its layout is linker-specific), and each overlay node — a nested
+ * `HUNK_HEADER` naming its hunk numbers, its hunks, then `HUNK_BREAK` — adds
+ * its hunks with {@link Hunk.overlayNode} set. Checked against Wings (MANX
+ * overlay layout, 3 root hunks plus 4 single-hunk nodes).
+ *
+ * Throws on an unrecognised in-stream tag (e.g. `HUNK_EXT`, `HUNK_LIB`)
+ * rather than silently misparsing — a caller pointed at an unfamiliar binary
+ * should get a clear error, not a truncated hunk list.
  */
 export function parseHunkFile(data: Uint8Array): Hunk[] {
   if (!isHunkFile(data)) {
@@ -112,6 +127,7 @@ export function parseHunkFile(data: Uint8Array): Hunk[] {
 
   const hunks: Hunk[] = [];
   let index = 0;
+  let overlayNode = 0;
   const current = () => hunks[hunks.length - 1];
 
   while (off < data.length) {
@@ -129,6 +145,7 @@ export function parseHunkFile(data: Uint8Array): Hunk[] {
         fileOffset: off,
         relocs: [],
         symbols: [],
+        ...(overlayNode ? { overlayNode } : {}),
       });
       off += size;
       index++;
@@ -143,6 +160,7 @@ export function parseHunkFile(data: Uint8Array): Hunk[] {
         fileOffset: null,
         relocs: [],
         symbols: [],
+        ...(overlayNode ? { overlayNode } : {}),
       });
       index++;
     } else if (tag === HUNK_RELOC32) {
@@ -184,6 +202,33 @@ export function parseHunkFile(data: Uint8Array): Hunk[] {
       off += n * 4;
     } else if (tag === HUNK_END) {
       // no payload
+    } else if (tag === HUNK_OVERLAY) {
+      // Table size in longwords, then that many plus one longwords of table.
+      const tableLongs = r32(data, off, 'be');
+      off += 4 + (tableLongs + 1) * 4;
+    } else if (tag === HUNK_BREAK) {
+      // ends an overlay node; no payload
+    } else if (tag === HUNK_HEADER && index > 0) {
+      // An overlay node: resident-library names, table size, first and last hunk, memory sizes.
+      for (;;) {
+        const n = r32(data, off, 'be');
+        off += 4;
+        if (n === 0) break;
+        off += n * 4;
+      }
+      const first = r32(data, off + 4, 'be');
+      const last = r32(data, off + 8, 'be');
+      off += 12;
+      if (first !== index || last < first) {
+        throw new Error(
+          `parseHunkFile: overlay node at file offset 0x${(off - 16).toString(16)} declares hunks ${first}-${last}, expected to start at ${index}`,
+        );
+      }
+      for (let i = first; i <= last; i++) {
+        memSizes[i] = (r32(data, off, 'be') & TYPE_MASK) * 4;
+        off += 4;
+      }
+      overlayNode++;
     } else {
       throw new Error(
         `parseHunkFile: unhandled hunk tag 0x${tag.toString(16)} at file offset 0x${(off - 4).toString(16)}`,
@@ -265,7 +310,11 @@ export interface ResolvedGlobal {
  * in this file, most likely a genuinely fixed absolute address belonging
  * to a different, separately-loaded file.
  */
-export function resolveHunkRelativeGlobal(hunks: Hunk[], data: Uint8Array, value: number): ResolvedGlobal[] {
+export function resolveHunkRelativeGlobal(
+  hunks: Hunk[],
+  data: Uint8Array,
+  value: number,
+): ResolvedGlobal[] {
   const results: ResolvedGlobal[] = [];
   for (const h of hunks) {
     if (value < 0 || value >= h.size) continue;

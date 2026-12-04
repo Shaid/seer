@@ -111,6 +111,49 @@ describe('parseHunkFile', () => {
   });
 });
 
+describe('HUNK_OVERLAY', () => {
+  const exe = buildHunkExe(
+    [
+      { type: 'CODE', payload: code },
+      { type: 'DATA', payload: data },
+    ],
+    [
+      [{ type: 'CODE', payload: code, relocs: [{ targetHunk: 1, offsets: [4] }] }],
+      [
+        { type: 'CODE', payload: code, symbols: [{ name: '_ovl', value: 2 }] },
+        { type: 'BSS', memLongwords: 8 },
+      ],
+    ],
+  );
+
+  it('reads every overlay node after the root, numbering hunks on from it', () => {
+    const hunks = parseHunkFile(exe);
+    expect(hunks.map((h) => [h.index, h.type, h.overlayNode])).toEqual([
+      [0, 'CODE', undefined],
+      [1, 'DATA', undefined],
+      [2, 'CODE', 1],
+      [3, 'CODE', 2],
+      [4, 'BSS', 2],
+    ]);
+    expect(hunks[2].relocs).toEqual([{ targetHunk: 1, offsets: [4] }]);
+    expect(hunks[3].symbols).toEqual([{ name: '_ovl', value: 2 }]);
+    expect(hunks[4].memSize).toBe(32);
+  });
+
+  it('rejects an overlay node whose hunk numbers do not follow on', () => {
+    const bad = Uint8Array.from(exe);
+    // The first node's HUNK_HEADER `first` field: find the second 0x3F3 tag.
+    let at = -1;
+    for (let o = 4; o + 4 <= bad.length; o += 4)
+      if (bad[o] === 0 && bad[o + 1] === 0 && bad[o + 2] === 3 && bad[o + 3] === 0xf3) {
+        at = o;
+        break;
+      }
+    bad[at + 15] = 7; // tag, names terminator, table size, first (low byte)
+    expect(() => parseHunkFile(bad)).toThrow(/expected to start at 2/);
+  });
+});
+
 describe('convenience accessors', () => {
   const exe = buildHunkExe([
     { type: 'CODE', payload: code },
@@ -157,7 +200,7 @@ describe('resolveHunkRelativeGlobal', () => {
     expect(results[0].corroboratingSites).toBe(0);
   });
 
-  it('returns no candidates for a value outside every hunk\'s size', () => {
+  it("returns no candidates for a value outside every hunk's size", () => {
     const exe = buildHunkExe([{ type: 'DATA', payload: Uint8Array.from([1, 2, 3, 4]) }]);
     const hunks = parseHunkFile(exe);
 
