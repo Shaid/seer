@@ -2,7 +2,9 @@
 
 SNES hardware primitives: a full SPC700 CPU interpreter, a register-driven
 S-DSP audio engine (envelope/GAIN, BRR sample playback, echo, noise, pitch
-modulation), and PPU tile/CGRAM graphics decoders. Optional — install only
+modulation), PPU tile/CGRAM graphics decoders, LoROM/HiROM/ExHiROM address
+mapping, and a flag-aware 65816 decoder/walker plus a strict 65816
+interpreter. Optional — install only
 if your target is a Super Famicom title.
 
 > **Pre-1.0 — expect breaking changes.** Seer is at `0.x`, and under
@@ -52,9 +54,28 @@ npm install @seer-project/snes
   hardware. They were promoted here (rather than left duplicated per
   project) because they were confirmed byte-identical across two
   independent AKAOSNES consumers.
+- **`rom-mapping.ts`** — CPU address <-> ROM file offset for LoROM, HiROM
+  and ExHiROM (`cpuToFileOffset(mode, cpu, romSize?)`,
+  `fileOffsetToCpuMirrors(mode, file)`, per-map helpers,
+  `mapModeFromHeaderByte`). CPU-to-file returns `null` for anything that is
+  not ROM, including addresses past the end of a small ROM. Real hardware
+  would mirror those; returning `null` keeps a bad pointer visible.
+- **`wdc65816-disasm.ts`** — `decode65816`/`walk65816`: a 65816 decoder and
+  recursive-descent walker that take the M/X width flags as input and carry
+  them through `REP`/`SEP`. A decoder that ignores M/X misreads the length
+  of every 16-bit immediate and desynchronises. It reads code through a
+  `(cpu24) => byte | undefined` callback, usually built on `rom-mapping.ts`.
+- **`wdc65816-cpu.ts`** — `run65816`: a strict native-mode 65816
+  interpreter for running a game's own routines (decompressors, table
+  builders) against its ROM to get ground-truth output. It has 128 KB WRAM
+  and optional MMIO hooks. It throws on anything outside its scope: BRK,
+  COP, RTI, WAI, STP, emulation mode, decimal arithmetic and unmapped reads.
+  It never skips an instruction silently. There is no cycle timing, no DMA
+  and no interrupts.
 
 All algorithms are transcribed from real, cited sources (blargg's
-`snes_spc`, Mesen2's `Core/SNES`) rather than derived from written
+`snes_spc`, Mesen2's `Core/SNES`, fullsnes.txt, the WDC W65C816S
+datasheet) rather than derived from written
 descriptions — see each module's own doc comment for the specific source
 function and any known simplifications.
 

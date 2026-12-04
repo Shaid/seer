@@ -13,6 +13,32 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- `@seer-project/snes` — the SNES main CPU and cartridge mapping, generalised
+  from ceres's Trials of Mana tooling. All new exports; nothing existing
+  changed. The package had no 65816 code before, so nothing was merged.
+  - `rom-mapping.ts`: CPU address <-> file offset for LoROM, HiROM and
+    ExHiROM (`loRomToFileOffset`, `hiRomToFileOffset`, `exHiRomToFileOffset`,
+    `cpuToFileOffset(mode, ...)`, `fileOffsetToCpu` / `fileOffsetToLoRom` /
+    `fileOffsetToHiRom` / `fileOffsetToExHiRom`, `fileOffsetToCpuMirrors(mode,
+    file)`, `mapModeFromHeaderByte`, `SNES_MAP_MAX_ROM_SIZE`). CPU-to-file
+    returns `null` for non-ROM (WRAM, system area, past `romSize`) and does
+    not wrap a small ROM into its mirrors; file-to-CPU throws `RangeError`.
+  - `wdc65816-disasm.ts`: a flag-aware decoder and walker. `decode65816`
+    takes M/X explicitly, so `#` operand widths follow `REP`/`SEP`.
+    `walk65816` is a recursive-descent walk that carries M/X along each path
+    and reports bad paths and JSL/JML targets. Also exports
+    `nextFlags65816`, `isTerminator65816` and `insnLength65816`. It reads
+    through a byte callback, so any mapping works. `MVN`/`MVP` text uses
+    assembler order (`src,dst`); ceres printed the encoded order.
+  - `wdc65816-cpu.ts`: `run65816`, a strict native-mode interpreter for
+    running a game's own routines against its ROM. It has 128 KB WRAM with
+    the low-bank mirror and optional MMIO `hooks`. It throws, never
+    no-ops, on anything unsupported: BRK, COP, RTI, WAI, STP, `XCE` into
+    emulation mode, decimal ADC/SBC, and unmapped reads. Compared with the
+    ceres original it adds the opcodes that used to throw: memory
+    shifts/rotates, INC/DEC memory, TSB/TRB, `ROL`/`ROR A`, `BIT dp,X`/`abs,X`,
+    `(dp)` ALU forms, JMP/JSR/JML indirect, BRL, PER, PEI, WDM, CLD/SED and
+    native `XCE`.
 - `@seer-project/m68k-oracle` (new): runs a 68k program's own routines
   under musashi, one at a time, and diffs them against a port. Each call from
   the code is allowed or stubbed and logged, and custom-chip and CIA stores

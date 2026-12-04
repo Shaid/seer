@@ -1,5 +1,7 @@
 /**
- * Barrel re-export for SNES hardware primitives.
+ * Barrel re-export for SNES hardware primitives: SPC700/S-DSP audio, PPU
+ * tiles, cartridge address mapping (LoROM/HiROM/ExHiROM) and the 65816 main
+ * CPU (flag-aware decoder/walker, strict interpreter).
  *
  * `akao-dsp.ts` is the one deliberate exception to "hardware only": a
  * driver's own note-to-pitch/tuning formula and BRR-blob container
@@ -18,3 +20,6 @@ export * from './echo.js';
 export * from './brr.js';
 export * from './ppu.js';
 export * from './akao-dsp.js';
+export * from './rom-mapping.js';
+export * from './wdc65816-disasm.js';
+export * from './wdc65816-cpu.js';

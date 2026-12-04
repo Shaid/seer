@@ -1,7 +1,7 @@
 {
   "name": "@seer-project/snes",
   "version": "0.1.0",
-  "description": "SNES hardware primitives: SPC700 CPU interpreter, S-DSP voice/envelope/echo engine, BRR sample codec, PPU tile and CGRAM decoders — optional, install only if your target is a Super Famicom title",
+  "description": "SNES hardware primitives: SPC700 CPU interpreter, S-DSP voice/envelope/echo engine, BRR sample codec, PPU tile and CGRAM decoders, LoROM/HiROM/ExHiROM address mapping, flag-aware 65816 decoder/walker and interpreter — optional, install only if your target is a Super Famicom title",
   "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",
@@ -11,6 +11,7 @@
   "keywords": [
     "snes",
     "spc700",
+    "65816",
     "s-dsp",
     "brr",
     "emulation",
