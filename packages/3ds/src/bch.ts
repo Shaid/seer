@@ -33,6 +33,7 @@ import {
   type CtrAnimAxis,
   type CtrAnimVec4,
   type CtrAnimBoneTrack,
+  type CtrBindBone,
   type CtrSampledAnimation,
   type CtrSampledJointAnimation,
 } from './ctr-anim.js';
@@ -55,17 +56,7 @@ import {
 import { parseShbin, type Shbin } from './shbin.js';
 import { isSmoothSkinning, toModelSpace } from './skin.js';
 import { ctrTextureByteSize } from './ctr-texture.js';
-import {
-  matApply,
-  matIdentity,
-  matMul,
-  matRotX,
-  matRotY,
-  matRotZ,
-  matScale,
-  matTranslate,
-  type Mat4,
-} from './mat4-ctr.js';
+import { ctrBoneLocalMatrix, matApply, matIdentity, matMul, type Mat4 } from './mat4-ctr.js';
 
 export interface BchTexture {
   name: string;
@@ -88,8 +79,12 @@ export interface BchMesh {
   vertexColors?: [number, number, number, number][];
   /** Unit vertex normals (attribute 1 times `irScale.normal`, in the same space as `vertices`: rigid vertices are rotated by their bone's world matrix), when the shape has one. */
   normals?: [number, number, number][];
+  /**
+   * Texture coordinates (attribute 4) times the shader's `irScale.tex0`, V flipped (`1 - v`, V = 0 at the bottom). Int16 UVs are
+   * stored normalised to +-32767 and the constant holds the true extent; raw / 32767 when the mesh has no usable constant.
+   */
   uvs?: [number, number][];
-  /** Second texture-coordinate set (attribute 5), present on Fates head meshes whose material also binds an eye map. */
+  /** Second texture-coordinate set (attribute 5) times `irScale.tex1`, present on Fates head meshes whose material also binds an eye map. */
   uvs1?: [number, number][];
   /** Rigid (single-influence) skinning bone per vertex, -1 if unskinned. Parallel to `vertices`. */
   boneIndices?: number[];
@@ -132,11 +127,21 @@ export function readVsBoolWord(view: DataView, wordCount: number): number | unde
 export interface BchBone {
   name: string;
   parentId: number;
-  /** Bind-pose local TRS (radians for rotation), same convention as the skeletal-animation tracks. */
+  /**
+   * Bind-pose local TRS (radians for rotation), same convention as the skeletal-animation tracks: local = `T * Rz * Ry * Rx * S`
+   * (X applied first; `eulerToQuaternion`). `scale` is the file's; a glTF skeleton takes `ctrPlainInheritanceScales`.
+   */
   scale: [number, number, number];
   rotation: [number, number, number];
   translation: [number, number, number];
+  /** The record's flags word (+0x00). */
+  flags: number;
+  /** Flag 0x400000 (`BCH_BONE_SEGMENT_SCALE_COMPENSATE`): the parent's own scale does not reach this bone. */
+  segmentScaleCompensate: boolean;
 }
+
+/** BCH bone flag: segment scale compensate (Maya), `world = parentWorld * T * Sp^-1 * R * S`. */
+export const BCH_BONE_SEGMENT_SCALE_COMPENSATE = 0x400000;
 
 /**
  * Fragment-pipeline state of one BCH material (docs/3ds-formats.md, "Material shading (all three titles)"). Read from the 0x140-byte
@@ -478,27 +483,20 @@ function f32(value: number): number {
 // extraction, has diverged from cgfx.ts's version by two safety guards).
 // ---------------------------------------------------------------------------
 
-interface Bone {
-  name: string;
-  parentId: number;
-  scale: [number, number, number];
-  rotation: [number, number, number];
-  translation: [number, number, number];
-}
+type Bone = BchBone;
 
-function accumulateBone(bones: Bone[], index: number): Mat4 {
+/**
+ * A bone's world matrix, `parentWorld * local` with local = `T * Rz * Ry * Rx * S`, or `T * Sp^-1 * Rz * Ry * Rx * S` for a
+ * segment-scale-compensated bone (`Sp` = the parent's own scale). Equals the inverse of the matrix each bone record stores at
+ * +0x2c (Fates 9,010 bones median 1.3e-4, Echoes 5,276 median 1.4e-4; lucina docs/3ds-formats.md 14.1).
+ */
+function accumulateBone(bones: Bone[], index: number, depth = 0): Mat4 {
   const b = bones[index];
   if (!b) return matIdentity();
-  const local = matMul(
-    matMul(
-      matMul(matMul(matScale(b.scale), matRotX(b.rotation[0])), matRotY(b.rotation[1])),
-      matRotZ(b.rotation[2]),
-    ),
-    matTranslate(b.translation),
-  );
   const parent = b.parentId;
-  if (parent >= 0 && parent < bones.length && parent !== index)
-    return matMul(local, accumulateBone(bones, parent));
+  const hasParent = parent >= 0 && parent < bones.length && parent !== index && depth < bones.length;
+  const local = ctrBoneLocalMatrix(b, hasParent && b.segmentScaleCompensate ? bones[parent]!.scale : undefined);
+  if (hasParent) return matMul(local, accumulateBone(bones, parent, depth + 1));
   return local;
 }
 
@@ -900,7 +898,6 @@ function readModel(view: DataView, base: number, stringTableOffset: number): Bch
   for (let i = 0; i < skeletonEntries; i++) {
     const bo = skeletonOffset + i * BONE_STRIDE;
     const boneFlags = u32(view, bo);
-    void boneFlags;
     const parentId = i16(view, bo + 4);
     const scale: [number, number, number] = [
       readFloat(view, bo + 8),
@@ -919,7 +916,15 @@ function readModel(view: DataView, base: number, stringTableOffset: number): Bch
     ];
     const nameOffset = u32(view, bo + 92);
     const name = nameOffset && nameOffset < view.byteLength ? readCString(view, nameOffset) : `bone${i}`;
-    bones.push({ name, parentId, scale, rotation, translation });
+    bones.push({
+      name,
+      parentId,
+      scale,
+      rotation,
+      translation,
+      flags: boneFlags,
+      segmentScaleCompensate: (boneFlags & BCH_BONE_SEGMENT_SCALE_COMPENSATE) !== 0,
+    });
   }
   const skeletonTransforms = bones.map((_, i) => accumulateBone(bones, i));
 
@@ -987,6 +992,8 @@ function readModel(view: DataView, base: number, stringTableOffset: number): Bch
     scale: b.scale,
     rotation: b.rotation,
     translation: b.translation,
+    flags: b.flags,
+    segmentScaleCompensate: b.segmentScaleCompensate,
   }));
   const bindMatrices: number[][] = skeletonTransforms.map((m) => [...m]);
 
@@ -1243,8 +1250,16 @@ function readMesh(
   };
   const uniformPositionScale = irScale.position;
   const colorScale = irScale.color;
-  // Texture coordinates stay raw / 32767 (the tex0 scale is 1/32767 to within a few percent; lucina docs 11.5 measured both).
-  const uvScale = 1;
+  // Texture coordinates: the raw attribute times the shader's tex0 / tex1 scale. Int16 UVs are stored normalised (every int16-UV
+  // mesh of Fire Emblem Fates, 2,139, and Echoes, 793, reaches the full +-32767 range) and the constant holds the true extent, e.g.
+  // an Echoes `MtMouth` at 0.69 / 32767 lands on its closed-lips atlas cell, raw / 32767 on the closed-eye cell above it (lucina
+  // docs/3ds-formats.md 11.11). Without a usable constant, int16 falls back to raw / 32767 (this reader's rule before 2026-12).
+  const shaderScale = (v: number): number | undefined => (uniform7.length >= 8 && v > 0 && Number.isFinite(v) ? v : undefined);
+  const uvScales = [shaderScale(irScale.tex0), shaderScale(irScale.tex1)] as const;
+  const uvComponent = (raw: number, type: number, set: 0 | 1): number => {
+    const k = uvScales[set];
+    return k !== undefined ? raw * k : type === 2 ? raw / 32767 : raw;
+  };
 
   // The main attributes buffer address lives in reg 0x200; stride + attribute
   // count are packed into the buffer-0 stride register (0x205).
@@ -1343,15 +1358,11 @@ function readMesh(
             sat(vec[3]! * colorScale),
           ];
         } else if (att === ATTRIBUTE_UV) {
-          const su = type === 2 ? vec[0]! / 32767 : vec[0]!;
-          const sv = type === 2 ? vec[1]! / 32767 : vec[1]!;
           // 3DS convention: V=0 at the texture's top; flip to the
           // OpenGL/canvas V=0-at-bottom convention once here (see cgfx.ts).
-          uv = [su * uvScale, 1 - sv * uvScale];
+          uv = [uvComponent(vec[0]!, type, 0), 1 - uvComponent(vec[1]!, type, 0)];
         } else if (att === ATTRIBUTE_UV1) {
-          const su = type === 2 ? vec[0]! / 32767 : vec[0]!;
-          const sv = type === 2 ? vec[1]! / 32767 : vec[1]!;
-          uv1 = [su, 1 - sv];
+          uv1 = [uvComponent(vec[0]!, type, 1), 1 - uvComponent(vec[1]!, type, 1)];
         } else if (att === ATTRIBUTE_BONE_INDEX && nodeList.length > 0) {
           const b0 = Math.floor(vec[0]!);
           if (b0 >= 0 && b0 < nodeList.length) boneIndex = nodeList[b0]!;
@@ -1496,7 +1507,7 @@ export type BchSampledAnimation = CtrSampledAnimation;
  */
 export function sampleBchSkeletalAnimation(
   animation: BchSkeletalAnimation,
-  bindBones: BchBone[],
+  bindBones: CtrBindBone[],
   fps = 30,
   maxSamples = 120,
 ): BchSampledAnimation {

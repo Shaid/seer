@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { sampleCtrAxis, sampleCtrSkeletalAnimation, type CtrSkeletalAnimation, type CtrBindBone } from '../ctr-anim.js';
+import {
+  sampleCtrAxis,
+  sampleCtrSkeletalAnimation,
+  type CtrAnimAxis,
+  type CtrSkeletalAnimation,
+  type CtrBindBone,
+} from '../ctr-anim.js';
 import { sampleBchSkeletalAnimation, type BchSkeletalAnimation } from '../bch.js';
 import { sampleCgfxSkeletalAnimation, type CgfxSkeletalAnimation } from '../cgfx.js';
 import { CASES, BIND } from './ctr-anim-fixtures.js';
@@ -125,17 +131,60 @@ describe('the BCH and CGFX samplers are one implementation', () => {
     }
   });
 
-  it('output matches the digest captured from the pre-extraction decoders', () => {
+  // The digest predates the 2026-12 rotation fix: the old decoders composed `Rz(rz) * Ry(-ry) * Rx(-rx)` (X and Y angles
+  // negated; disproved by the inverse world matrices the bones store, see `eulerToQuaternion`). Feeding the current sampler
+  // the fixtures with the X / Y rotations (tracks and bind) negated must reproduce those bytes exactly: the fix changed the
+  // sign of those two angles and nothing else.
+  const negAxis = (a: CtrAnimAxis | undefined): CtrAnimAxis | undefined =>
+    a && {
+      ...(a.constant !== undefined ? { constant: -a.constant } : {}),
+      ...(a.keys ? { keys: a.keys.map((k) => ({ frame: k.frame, value: -k.value })) } : {}),
+    };
+  const mirror = (c: CtrSkeletalAnimation): CtrSkeletalAnimation => ({
+    ...c,
+    bones: c.bones.map((b) =>
+      b.rotation ? { ...b, rotation: [negAxis(b.rotation[0]), negAxis(b.rotation[1]), b.rotation[2]] } : b,
+    ),
+  });
+  const MIRROR_BIND = BIND.map((b) => ({
+    ...b,
+    rotation: [-b.rotation[0], -b.rotation[1], b.rotation[2]] as [number, number, number],
+  }));
+
+  it('output matches the digest captured from the pre-extraction decoders (X / Y angles mirrored to the old convention)', () => {
     const out: unknown[] = [];
-    for (const c of CASES) {
-      out.push(sampleBchSkeletalAnimation(c as BchSkeletalAnimation, BIND));
-      out.push(sampleCgfxSkeletalAnimation(c as CgfxSkeletalAnimation, BIND));
-      out.push(sampleBchSkeletalAnimation(c as BchSkeletalAnimation, BIND, 60, 7));
-      out.push(sampleCgfxSkeletalAnimation(c as CgfxSkeletalAnimation, BIND, 60, 7));
+    for (const c0 of CASES) {
+      const c = mirror(c0 as CtrSkeletalAnimation);
+      out.push(sampleBchSkeletalAnimation(c as BchSkeletalAnimation, MIRROR_BIND));
+      out.push(sampleCgfxSkeletalAnimation(c as CgfxSkeletalAnimation, MIRROR_BIND));
+      out.push(sampleBchSkeletalAnimation(c as BchSkeletalAnimation, MIRROR_BIND, 60, 7));
+      out.push(sampleCgfxSkeletalAnimation(c as CgfxSkeletalAnimation, MIRROR_BIND, 60, 7));
       out.push(sampleBchSkeletalAnimation(c as BchSkeletalAnimation, [], 24, 3));
       out.push(sampleCgfxSkeletalAnimation(c as CgfxSkeletalAnimation, [], 24, 3));
     }
     const digest = createHash('sha256').update(JSON.stringify(out, null, 1)).digest('hex');
     expect(digest).toBe('cd58c8e6d7b15e950fd862f54aeb356d5d22179bbbd2aaa20e530ad74f713751');
+  });
+});
+
+describe('Euler convention of the sampled rotations', () => {
+  // Rz * Ry * Rx, X applied first, positive right-handed angles: what the inverse world matrices the bones store require
+  // (CGFX and BCH; Fire Emblem Awakening, Fates, Echoes, Bravely Default; see `eulerToQuaternion`).
+  const quatOf = (rx: number, ry: number, rz: number): number[] => {
+    const anim: CtrSkeletalAnimation = {
+      name: 'c',
+      loopMode: 0,
+      frameSize: 1,
+      bones: [{ boneName: 'b', rotation: [{ constant: rx }, { constant: ry }, { constant: rz }] }],
+    };
+    const q = sampleCtrSkeletalAnimation(anim, []).joints[0]!.rotationKeys![0]!.quat;
+    const s = Math.sign(q[3]) || 1;
+    return q.map((v) => v * s);
+  };
+  it('a constant X rotation of +90 degrees is the right-handed quaternion about +X', () => {
+    quatOf(Math.PI / 2, 0, 0).forEach((v, i) => expect(v).toBeCloseTo([Math.SQRT1_2, 0, 0, Math.SQRT1_2][i]!, 12));
+  });
+  it('X then Y: (90, 90, 0) degrees is qy * qx = (0.5, 0.5, -0.5, 0.5), not qx * qy = (0.5, 0.5, 0.5, 0.5)', () => {
+    quatOf(Math.PI / 2, Math.PI / 2, 0).forEach((v, i) => expect(v).toBeCloseTo([0.5, 0.5, -0.5, 0.5][i]!, 12));
   });
 });

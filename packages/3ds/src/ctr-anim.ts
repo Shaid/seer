@@ -21,7 +21,7 @@
  * is unchanged.
  */
 
-import { matMul, matRotX, matRotY, matRotZ, matToQuaternion } from './mat4-ctr.js';
+import { eulerToQuaternion } from './mat4-ctr.js';
 
 /** A single float channel's keyframes, already scaled to (frame, value). */
 export interface CtrAnimAxis {
@@ -136,8 +136,8 @@ export function sampleCtrSkeletalAnimation(
         const rx = sampleCtrAxis(bone.rotation[0], frame, bind?.rotation[0] ?? 0);
         const ry = sampleCtrAxis(bone.rotation[1], frame, bind?.rotation[1] ?? 0);
         const rz = sampleCtrAxis(bone.rotation[2], frame, bind?.rotation[2] ?? 0);
-        const m = matMul(matMul(matRotX(rx), matRotY(ry)), matRotZ(rz));
-        rotationKeys.push({ time: frame / fps, quat: matToQuaternion(m) });
+        // The game's Euler rule, `Rz * Ry * Rx` (X first, positive angles): see `eulerToQuaternion`.
+        rotationKeys.push({ time: frame / fps, quat: eulerToQuaternion(rx, ry, rz) });
       }
     } else if (bone.rotationQuat) {
       if (bone.rotationQuat.constant) {

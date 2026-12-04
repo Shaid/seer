@@ -55,6 +55,13 @@ collide on `eulerToQuaternion`/`mat4Invert` in this package's flat barrel),
 both files import them from `mat4-ctr.ts`, which is the single place the
 package barrel exports them from.
 
+The rotation helpers are right-handed with positive angles. A bone's local
+transform is `T * Rz * Ry * Rx * S` (`ctrBoneLocalMatrix`; X is applied first),
+or `T * Sp^-1 * R * S` for a segment-scale-compensated bone. `matMul(a, b)` is
+`b * a`, which means "apply `a` first". The check for this is the inverse
+world matrix every CGFX/BCH bone stores: `bindMatrices` invert it to float
+precision (see CHANGELOG).
+
 `accumulateBone` (a bone's accumulated bind-pose transform) is deliberately
 **not** shared: `bch.ts`'s and `cgfx.ts`'s versions take differently-shaped
 bone-array types and, as of this package's extraction, have diverged in

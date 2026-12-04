@@ -24,6 +24,7 @@ import {
   type CtrAnimAxis,
   type CtrAnimVec4,
   type CtrAnimBoneTrack,
+  type CtrBindBone,
   type CtrSampledAnimation,
   type CtrSampledJointAnimation,
 } from './ctr-anim.js';
@@ -39,16 +40,7 @@ import {
   type TevStage,
 } from './pica.js';
 import { isSmoothSkinning, toModelSpace } from './skin.js';
-import {
-  matApply,
-  matMul,
-  matRotX,
-  matRotY,
-  matRotZ,
-  matScale,
-  matTranslate,
-  type Mat4,
-} from './mat4-ctr.js';
+import { ctrBoneLocalMatrix, matApply, matMul, type Mat4 } from './mat4-ctr.js';
 
 interface DictEntry {
   name: string;
@@ -295,17 +287,16 @@ function readFloat(data: Uint8Array, off: number): number {
 // self-referential parent index; this one doesn't — see mat4-ctr.ts).
 // ---------------------------------------------------------------------------
 
-/** A bone's accumulated (world-space) transform, per Ohana3DS transformSkeleton. */
+/**
+ * A bone's accumulated (world-space) transform: `parentWorld * local`, local = `T * Rz * Ry * Rx * S` (`T * Sp^-1 * R * S` for a
+ * segment-scale-compensated bone). Equals the inverse world matrix each bone stores (Awakening 3,180 bones, median 4.2e-8;
+ * lucina docs/3ds-formats.md 14.1).
+ */
 function accumulateBone(bones: CgfxBone[], index: number): Mat4 {
   const b = bones[index]!;
-  const local = matMul(
-    matMul(
-      matMul(matMul(matScale(b.scale), matRotX(b.rotation[0])), matRotY(b.rotation[1])),
-      matRotZ(b.rotation[2]),
-    ),
-    matTranslate(b.translation),
-  );
-  return b.parentId >= 0 ? matMul(local, accumulateBone(bones, b.parentId)) : local;
+  const parent = b.parentId >= 0 ? bones[b.parentId] : undefined;
+  const local = ctrBoneLocalMatrix(b, parent && b.segmentScaleCompensate ? parent.scale : undefined);
+  return parent ? matMul(local, accumulateBone(bones, b.parentId)) : local;
 }
 
 interface Shape {
@@ -319,10 +310,18 @@ interface Shape {
 export interface CgfxBone {
   name: string;
   parentId: number;
+  /** Bind-pose local TRS (radians): local = `T * Rz * Ry * Rx * S` (X applied first; `eulerToQuaternion`). */
   scale: [number, number, number];
   rotation: [number, number, number];
   translation: [number, number, number];
+  /** The bone's flags word. */
+  flags: number;
+  /** Flag 0x20 (`CGFX_BONE_SEGMENT_SCALE_COMPENSATE`): the parent's own scale does not reach this bone. */
+  segmentScaleCompensate: boolean;
 }
+
+/** CGFX bone flag: segment scale compensate (NW4C `IsSegmentScaleCompensate`), `world = parentWorld * T * Sp^-1 * R * S`. */
+export const CGFX_BONE_SEGMENT_SCALE_COMPENSATE = 0x20;
 
 /** Parse the skeleton (SOBJ) into bones. */
 function readSkeleton(data: Uint8Array, skeletonOffset: number): CgfxBone[] {
@@ -355,7 +354,7 @@ function readSkeleton(data: Uint8Array, skeletonOffset: number): CgfxBone[] {
     let bp = entry.offset;
     const boneName = readCString(data, relOffset(data, bp));
     bp += 4;
-    u32At(data, bp); // bone flags
+    const flags = u32At(data, bp);
     bp += 4;
     u32At(data, bp); // bone id
     bp += 4;
@@ -379,7 +378,15 @@ function readSkeleton(data: Uint8Array, skeletonOffset: number): CgfxBone[] {
       readFloat(data, bp + 4),
       readFloat(data, bp + 8),
     ];
-    bones.push({ name: boneName, parentId, scale, rotation, translation });
+    bones.push({
+      name: boneName,
+      parentId,
+      scale,
+      rotation,
+      translation,
+      flags,
+      segmentScaleCompensate: (flags & CGFX_BONE_SEGMENT_SCALE_COMPENSATE) !== 0,
+    });
   }
   return bones;
 }
@@ -1412,7 +1419,7 @@ export type CgfxSampledAnimation = CtrSampledAnimation;
  */
 export function sampleCgfxSkeletalAnimation(
   animation: CgfxSkeletalAnimation,
-  bindBones: CgfxBone[],
+  bindBones: CtrBindBone[],
   fps = 30,
   maxSamples = 120,
 ): CgfxSampledAnimation {

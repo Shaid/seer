@@ -59,6 +59,43 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
   originals; `docs/architecture-overview.md` §2 now documents `build/cache/`
   as the intermediates zone and corrects the old Stage 1 path.
   Existing projects are unaffected until they migrate.
+- **Behaviour change** `@seer-project/3ds` — 3DS skeletons, poses and UVs.
+  Rebuild any exported skeleton, pose, animation or BCH model. Existing
+  exports were made under the old rules and need re-exporting:
+  - **Bone rotation convention.** `matRotX` and `matRotY` were transposed,
+    so they rotated by the negated angle. A bone's local rotation is now
+    `Rz * Ry * Rx`: X is applied first, with positive right-handed angles
+    (three.js `Euler(rx, ry, rz, 'ZYX')`). This affects `eulerToQuaternion`,
+    `bindMatrices` and rigid vertex placement in `parseBch` and `parseCgfx`,
+    and `sampleCtrSkeletalAnimation` / `sampleBchSkeletalAnimation` /
+    `sampleCgfxSkeletalAnimation`. The evidence is the inverse world matrix
+    every bone stores: `bindMatrices` now invert it to float precision.
+    Medians: Fire Emblem Awakening CGFX 4.4e-8 over 4,740 bones, Fates BCH
+    1.0e-4 over 23,522, Echoes BCH 1.3e-4 over 13,403, Bravely Default CGFX
+    3.2e-8 over 24,195. With the old composition the medians were 0.02-0.28,
+    and clips bent rigs backwards. The only bones still off are the
+    degenerate zero-scale tome pages of Fates `wep_mg*`.
+  - **Segment scale compensate.** `BchBone` and `CgfxBone` gain `flags` and
+    `segmentScaleCompensate` (BCH flag `0x400000`, CGFX flag `0x20`). A
+    compensated bone does not inherit its parent's scale:
+    `world = parentWorld * T * Sp^-1 * R * S`. Without this, Echoes skeleton
+    and gargoyle rigs and Bravely Default `miko` were off by up to 1.0.
+    `bone.scale` stays the file's value. A glTF skeleton (plain inheritance)
+    takes the new `ctrPlainInheritanceScales(bones)`. Also new:
+    `ctrBoneLocalMatrix`, `BCH_BONE_SEGMENT_SCALE_COMPENSATE` and
+    `CGFX_BONE_SEGMENT_SCALE_COMPENSATE`.
+  - **BCH texture coordinates.** `parseBch` UVs (`uvs`, `uvs1`) are now the
+    raw attribute times the vertex shader's `IrScale` tex0 / tex1 (c8). Int16
+    UVs are stored normalised to +-32767, and the constant holds the true
+    extent. They were raw / 32767 before. That decode is kept only as a
+    fallback for a mesh without the constant. The change affects 1,916 of
+    Fates' 2,139 int16-UV meshes and 743 of Echoes' 793, including the face
+    meshes that sample expression cells of the head atlas. Float UVs carry a
+    scale of 1, so they are unchanged. CGFX already applied each attribute's
+    own scale, so it is unchanged.
+  - `sampleBchSkeletalAnimation` / `sampleCgfxSkeletalAnimation` take
+    `CtrBindBone[]` (name, rotation and translation), which widens the
+    parameter type.
 
 ### Fixed
 
