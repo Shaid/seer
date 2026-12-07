@@ -1,7 +1,7 @@
 {
   "name": "@seer-project/playstation",
   "version": "0.1.0",
-  "description": "PlayStation-family (PSX/PS2/PSP) hardware and disc-format primitives: raw CD sector/ISO9660/cue-sheet handling, the standard TIM texture format, STR MDEC video + CD-XA audio containers, LZS decompression, SPU reverb, and PSP ATRAC3+ extraction — optional, install only if your target is a PlayStation-family title",
+  "description": "PlayStation-family (PSX/PS2/PSP) hardware and disc-format primitives: raw CD sector/ISO9660/cue-sheet handling, the standard TIM texture format, STR MDEC video + CD-XA audio containers, BS v2 MDEC decoding, SPU ADPCM samples, LZS decompression, SPU reverb, and PSP ATRAC3+ extraction — optional, install only if your target is a PlayStation-family title",
   "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",

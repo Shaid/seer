@@ -13,6 +13,25 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- `@seer-project/playstation` — two PSX codecs that were duplicated across
+  the `siren` (FF7/8/9) and `parasite` (Parasite Eve, The 3rd Birthday)
+  projects. All new exports; nothing existing changed.
+  - `psx/mdec-bs.ts`: the BS v2 MDEC decoder (`decodeBsV2`, `parseBsHeader`,
+    `isBsV2`, `decodeBsMdecCodes`, `assembleMdecMacroblocks`,
+    `renderMdecMacroblock`, `PSX_MDEC_SCALE_TABLE`, `MdecPrecision`). It has
+    a `'float'` back end (default, byte-exact against the PE2 community
+    reference decoder) and a `'hardware'` fixed-point back end (Mednafen
+    dequant/YCbCr and the die-netlist IDCT, off by 1 LSB on 21.8% of
+    samples from a real console). siren's FF8 code and parasite's PE2 code
+    decode byte-identically before and after the move (174 FF8 frames in
+    both back ends, 2,330 PE2 room backgrounds, `INIT.BS`).
+  - `psx/spu-adpcm.ts`: SPU ADPCM ("VAG") sample decoding
+    (`decodePsxSpuAdpcm`, `decodePsxSpuAdpcmBlocks` with block accounting
+    and an optional stop on the loop-end flag) plus `readPsxAdpcmBlockHeader`,
+    `isPsxAdpcmBlockShaped`, `findPsxAdpcmSampleEnd` and the constants.
+    It replaces four behaviourally identical copies, with zero mismatches
+    in a 2,000-case fuzz against the old ones.
+
 - `@seer-project/snes` — the SNES main CPU and cartridge mapping, generalised
   from ceres's Trials of Mana tooling. All new exports; nothing existing
   changed. The package had no 65816 code before, so nothing was merged.

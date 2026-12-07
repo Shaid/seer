@@ -13,6 +13,12 @@ PlayStation-family (PSX/PS2/PSP) hardware and disc-format primitives:
 - **`psx/tim.ts`** — the standard PSY-Q SDK "TIM" texture container.
 - **`psx/str-xa.ts`** — "STR" MDEC video + CD-XA ADPCM audio container
   parsing and CD-XA rewrapping (for a standard decoder like ffmpeg).
+- **`psx/mdec-bs.ts`** — the "BS" v2 MDEC still-image/movie-frame decoder
+  (VLC -> dequant -> IDCT -> YCbCr), with a float back end (byte-exact against
+  the PE2 community reference decoder) and a hardware fixed-point back end
+  (Mednafen dequant/YCbCr, die-netlist IDCT; 1-LSB residual vs. a real console).
+- **`psx/spu-adpcm.ts`** — SPU ADPCM ("VAG") 16-byte-block sample decoding
+  plus block-header/end-flag helpers. Same format on PS1, PS2 and PSP.
 - **`psx/lzs.ts`** — the classic PSX LZSS/"ALZ1" variant.
 - **`psx/spu-reverb.ts`** — the PlayStation SPU's hardware reverb DSP and its
   10 standard libspu presets.
