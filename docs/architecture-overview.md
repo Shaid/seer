@@ -404,3 +404,21 @@ mechanism on top of the generic shader.
    incrementally — as more formats are reverse-engineered, the pipeline extracts
    more data, the manifests grow richer, and the engine can render more detail.
    No game logic is written until the data format is understood.
+
+6. **Native reimplementation; original code is an oracle (rule, 2026-12-08).**
+   What runs in the browser is a native TypeScript reimplementation of the
+   game's routines. Original code never executes in the play path.
+   Interpreters, CPU cores, emulators, recompilers and harnesses (68k, x86,
+   6502, 65816, Unicorn, Musashi and the like) are tools: they are used
+   offline to work out how the game behaves, to produce and replay test
+   vectors that grade the ports, and to extract data. They are not the
+   shipped engine. A port counts as done when it equals the original
+   routine on recorded vectors, with null controls (see
+   [`corpus-onboarding.md`](./corpus-onboarding.md) §5). If a project must
+   temporarily run original code in the browser, that is a listed,
+   justified exception with a TODO id and a replacement plan in the
+   project's own docs, and new work may not add one without an entry
+   (crawl's `docs/remake-architecture.md` and
+   `docs/remake-runtime-interpreter-inventory.md` are the model). The
+   platform recompilation surveys (`docs/*-recomp.md`) are background on
+   analysis techniques, not a route to shipping.

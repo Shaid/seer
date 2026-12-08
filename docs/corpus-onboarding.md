@@ -9,6 +9,13 @@ The central rule is simple: reverse-engineer the original data first, convert
 it offline into web-native assets, and make the browser consume those assets.
 The extraction pipeline is the product; the browser is its consumer.
 
+The second rule (2026-12-08): **browser versions are native
+reimplementations.** Game logic in the browser is TypeScript written to equal
+the original routines; native-code harnesses, interpreters and emulators are
+for working out how things work, generating test vectors and extracting data,
+never the shipped engine. See
+[`architecture-overview.md`](./architecture-overview.md) §10, principle 6.
+
 ## 1. The workspace map
 
 The shared framework is:

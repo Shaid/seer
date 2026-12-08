@@ -45,6 +45,16 @@ build/cache/         Pipeline intermediates, e.g. Stage 1 JSON (gitignored)
 seer.config.ts       Pipeline configuration
 ```
 
+## Rules
+
+- The runtime never parses original game binaries: data is extracted offline
+  into `public/assets/` and the browser consumes that.
+- The browser version is a **native TypeScript reimplementation**. Harnesses,
+  interpreters and emulators are offline tools for working out behaviour,
+  grading ports against recorded vectors and extracting data; original code
+  never runs in the play path. See the
+  [architecture overview §10](https://github.com/Shaid/seer/blob/main/docs/architecture-overview.md).
+
 ## Learn more
 
 These link to the framework repo rather than a local copy, so they can't go
