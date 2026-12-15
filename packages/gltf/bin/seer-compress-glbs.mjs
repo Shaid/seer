@@ -5,7 +5,10 @@
  *
  *   seer-compress-glbs <dir>... [--texture-codec webp] [--textures webp-lossless|webp|keep] [--geometry lossless|off]
  *                      [--quality 90] [--jobs 4] [--dry-run] [--no-validator]
+ *                      [--shared-textures <dir> [--shared-naming name|hash]]
  *
+ * `--shared-textures <dir>` moves every embedded image into <dir> (written once, lossless WebP, deduplicated by
+ * pixels) and points each GLB at it by relative URI: the gltf README's "Shared textures: external WebP files".
  * `--texture-codec ktx2` is reserved (see the gltf README, "Texture codec: WebP or KTX2") and exits 2.
  * Honours the opt-out: `--no-compress-glb` or SEER_GLB_COMPRESS=0 makes it a no-op.
  * Exits 1 when any file failed verification (those files are left as they were).
@@ -22,7 +25,7 @@ if (!existsSync(distEntry)) {
 const { assertTextureCodec, compressGlbOutputs } = await import(pathToFileURL(distEntry).href);
 
 const args = process.argv.slice(2);
-const VALUE_FLAGS = new Set(['--texture-codec', '--textures', '--geometry', '--quality', '--jobs']);
+const VALUE_FLAGS = new Set(['--texture-codec', '--textures', '--geometry', '--quality', '--jobs', '--shared-textures', '--shared-naming']);
 const flag = (name) => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;
@@ -31,7 +34,7 @@ const dirs = args.filter((a, i) => !a.startsWith('--') && !VALUE_FLAGS.has(args[
 if (dirs.length === 0 || args.includes('--help') || args.includes('-h')) {
   console.error(
     'usage: seer-compress-glbs <dir>... [--texture-codec webp] [--textures webp-lossless|webp|keep] [--geometry lossless|off] ' +
-      '[--quality 90] [--jobs 4] [--dry-run] [--no-validator]',
+      '[--quality 90] [--jobs 4] [--dry-run] [--no-validator] [--shared-textures <dir> [--shared-naming name|hash]]',
   );
   process.exit(dirs.length === 0 ? 2 : 0);
 }
@@ -60,6 +63,9 @@ try {
       jobs: Number(flag('--jobs') ?? 4),
       dryRun: args.includes('--dry-run'),
       validator: args.includes('--no-validator') ? false : 'auto',
+      ...(flag('--shared-textures')
+        ? { sharedTextures: { dir: resolve(flag('--shared-textures')), naming: flag('--shared-naming') ?? 'name' } }
+        : {}),
     },
   );
 } catch (e) {

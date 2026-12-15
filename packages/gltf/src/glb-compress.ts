@@ -35,6 +35,13 @@
  * External images (`images[].uri` naming a file) are never read: they stay
  * external, optionally re-pointed through `imageUri` (e.g. at a `.webp` a
  * tree pass wrote beside the `.png`).
+ *
+ * **Shared textures** (`sharedTextures`): instead of staying embedded, every
+ * embedded image is handed to a `SharedTextureStore` (glb-shared-textures.ts),
+ * which writes it once to the tree's shared directory (lossless WebP, PNG
+ * where that is smaller, deduplicated by pixels); the GLB then names it by
+ * a relative URI. For trees whose models reuse the same textures (README,
+ * "Shared textures: external WebP files").
  */
 import { readFileSync } from 'node:fs';
 import {
@@ -48,6 +55,7 @@ import {
 import { ALL_EXTENSIONS, EXTMeshoptCompression, EXTTextureWebP } from '@gltf-transform/extensions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import { GLB_CHUNK_BIN, GLB_CHUNK_JSON, GLB_JSON_PAD, GLB_MAGIC } from './glb-container.js';
+import type { SharedTextureStore } from './glb-shared-textures.js';
 
 /** `png` is the reverse stage: embedded WebP images back to PNG (what `decompressGlb` uses). */
 export type GlbTextureMode = 'keep' | 'webp-lossless' | 'webp' | 'png';
@@ -119,10 +127,28 @@ export interface GlbCompressOptions {
    * with `EXT_texture_webp`.
    */
   imageUri?: (uri: string) => { uri: string; mimeType: string } | undefined;
+  /**
+   * Move every embedded image out of the GLB into a shared directory
+   * (`store`), naming it by `uriPrefix` + its file name (`uriPrefix` is the
+   * relative path from the GLB's directory to the store's, ending in `/`,
+   * e.g. `'../model-textures/'`). Always lossless: `textures` must be
+   * `webp-lossless` (or `keep`, which here means the same). Images that were
+   * already external are left as they are (`imageUri` still applies to them).
+   */
+  sharedTextures?: SharedTexturesOption;
+}
+
+/** `GlbCompressOptions.sharedTextures`. */
+export interface SharedTexturesOption {
+  store: SharedTextureStore;
+  /** Relative URI from the GLB's directory to the store's directory, ending in `/` (empty: the same directory). */
+  uriPrefix: string;
 }
 
 /** The default final stage: lossless meshopt geometry, pixel-exact WebP textures. */
-export const DEFAULT_GLB_COMPRESSION: Readonly<GlbCompressOptions> = Object.freeze({
+export const DEFAULT_GLB_COMPRESSION: Readonly<
+  Pick<GlbCompressOptions, 'textureCodec' | 'textures' | 'geometry'>
+> = Object.freeze({
   textureCodec: 'webp',
   textures: 'webp-lossless',
   geometry: 'lossless',
@@ -140,6 +166,8 @@ export interface GlbCompressResult {
   extrasRefsRemapped: number;
   /** External images whose URI was rewritten through `imageUri`. */
   imagesRewritten: number;
+  /** Embedded images moved to the shared texture directory (`sharedTextures`). */
+  imagesShared: number;
 }
 
 /** Whether a glTF JSON references any binary data (buffer views or embedded images); one with none has nothing to compress. */
@@ -448,7 +476,19 @@ export async function compressGlb(
       imagesKeptPng: 0,
       extrasRefsRemapped: 0,
       imagesRewritten: 0,
+      imagesShared: 0,
     };
+  }
+  if (opts.sharedTextures) {
+    if (opts.textures !== 'webp-lossless' && opts.textures !== 'keep')
+      throw new Error(
+        `compressGlb: sharedTextures is lossless only; textures must be 'webp-lossless' (got '${opts.textures}')`,
+      );
+    const prefix = opts.sharedTextures.uriPrefix;
+    if (prefix !== '' && !prefix.endsWith('/'))
+      throw new Error(
+        `compressGlb: sharedTextures.uriPrefix must be empty or end in '/' (got '${prefix}')`,
+      );
   }
   const io = await getIO();
   const refs = opts.extrasTextureRefs ?? [];
@@ -486,7 +526,25 @@ export async function compressGlb(
 
   let imagesWebp = 0;
   let imagesKeptPng = 0;
-  if (opts.textures !== 'keep') {
+  let imagesShared = 0;
+  /** Embedded images moved out (`sharedTextures`): texture -> its new URI. */
+  const shared = new Map<Texture, string>();
+  if (opts.sharedTextures) {
+    const { store, uriPrefix } = opts.sharedTextures;
+    for (const texture of textures) {
+      const image = texture.getImage();
+      if (!image || external.has(texture)) continue;
+      const name = texture.getName() || texture.getURI() || undefined;
+      const put = await store.put(image, name);
+      const uri = uriPrefix + put.fileName;
+      texture.setURI(uri).setMimeType(put.mimeType);
+      texture.setImage(null as unknown as Uint8Array);
+      shared.set(texture, uri);
+      if (put.mimeType === 'image/webp') imagesWebp++;
+      else imagesKeptPng++;
+      imagesShared++;
+    }
+  } else if (opts.textures !== 'keep') {
     const r = await compressTextures(doc, srcSlots, opts);
     imagesWebp = r.webp;
     imagesKeptPng = r.kept;
@@ -551,7 +609,7 @@ export async function compressGlb(
   }
   if (json.textures.length === 0) delete json.textures;
   if (json.samplers.length === 0) delete json.samplers;
-  for (const [texture, uri] of external) {
+  for (const [texture, uri] of [...external, ...shared]) {
     const image = json.images[outTextures.indexOf(texture)];
     // As the source wrote it: a bare URI (the MIME type is implied by the file).
     delete image.mimeType;
@@ -568,6 +626,7 @@ export async function compressGlb(
     imagesKeptPng,
     extrasRefsRemapped: extrasRefs.length,
     imagesRewritten,
+    imagesShared,
   };
 }
 
@@ -590,13 +649,24 @@ function stampStage(json: Record<string, any>, opts: GlbCompressOptions): void {
   }
   json.asset.extras = {
     ...json.asset.extras,
-    [GLB_COMPRESS_STAMP]: { textures: opts.textures, geometry: opts.geometry },
+    [GLB_COMPRESS_STAMP]: {
+      textures: opts.textures,
+      geometry: opts.geometry,
+      ...(opts.sharedTextures ? { images: 'shared' } : {}),
+    },
   };
 }
 
 export interface DecompressGlbOptions {
   /** As `GlbCompressOptions.extrasTextureRefs`: extras texture indices to remap. */
   extrasTextureRefs?: readonly (readonly string[])[];
+  /**
+   * `png` (default): embedded WebP images back to PNG. `keep`: embedded
+   * images untouched (geometry decoded only; cheaper when the caller decodes
+   * pixels itself, e.g. with `decodeImagePixels`); `parseGLB` then refuses a
+   * file that still embeds WebP.
+   */
+  images?: 'png' | 'keep';
 }
 
 /**
@@ -606,23 +676,38 @@ export interface DecompressGlbOptions {
  * corners, same winding), embedded WebP back to PNG (pixel-exact for the
  * lossless default). Input that is not a GLB, or not compressed, is
  * returned unchanged, so the caller's own parser still rejects garbage.
- * External images keep their URIs; when any of them is WebP the file keeps
- * `EXT_texture_webp` required, so `parseGLB` still refuses it (strip that
- * entry yourself if your tool only reads accessors). A
- * `KHR_mesh_quantization` file stays quantized (and `parseGLB` refuses it).
+ * External images (shared textures) keep their URIs and their files are not
+ * read or converted: when some of them are WebP, `EXT_texture_webp` stays in
+ * `extensionsUsed` (their textures still name them through it) but is
+ * dropped from `extensionsRequired`, so `parseGLB` reads the accessors. Read
+ * such an image's pixels with `decodeImagePixels` on the file the URI names
+ * (`readImage` decodes PNG only). A `KHR_mesh_quantization` file stays
+ * quantized (and `parseGLB` refuses it).
+ *
+ * (Until 2026-12-16 an external WebP left `EXT_texture_webp` required, so
+ * `parseGLB` refused the decoded file.)
  */
 export async function decompressGlb(
   input: Uint8Array,
   opts: DecompressGlbOptions = {},
 ): Promise<Uint8Array> {
   if (!isGlb(input) || !isCompressedGlb(input)) return input;
-  return (
-    await compressGlb(input, {
-      textures: 'png',
-      geometry: 'decode',
-      extrasTextureRefs: opts.extrasTextureRefs,
-    })
-  ).glb;
+  const { glb } = await compressGlb(input, {
+    textures: opts.images === 'keep' ? 'keep' : 'png',
+    geometry: 'decode',
+    extrasTextureRefs: opts.extrasTextureRefs,
+  });
+  const json = glbJson(glb);
+  const required: string[] | undefined = json.extensionsRequired;
+  if (!required?.includes('EXT_texture_webp')) return glb;
+  // Embedded images are PNG now; only external files can still be WebP, and those are outside this file.
+  const embeddedWebp = (json.images ?? []).some(
+    (i: any) => !isExternalImage(i) && i.mimeType === 'image/webp',
+  );
+  if (embeddedWebp) return glb;
+  json.extensionsRequired = required.filter((e) => e !== 'EXT_texture_webp');
+  if (json.extensionsRequired.length === 0) delete json.extensionsRequired;
+  return replaceGlbJson(glb, json);
 }
 
 /** Reads a GLB file through `decompressGlb`. */

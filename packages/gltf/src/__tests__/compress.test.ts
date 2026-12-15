@@ -32,6 +32,10 @@ import {
   replaceGlbJson,
   sameTriangles,
   verifyCompressedGlb,
+  SharedTextureStore,
+  decodeImagePixels,
+  samePixels,
+  sharedTextureUriPrefix,
 } from '../compress.js';
 
 const EXTRAS_REFS = [['SEER_test', 'dataMap']] as const;
@@ -544,4 +548,185 @@ describe('edge cases found adopting the stage (lucina, 2026-12-15)', () => {
     expect(r.glb).toBe(cam);
     expect(alreadyCompressed(cam, DEFAULT_GLB_COMPRESSION)).toBe(true);
   });
+});
+
+describe('shared textures (external WebP files)', () => {
+  const withDir = async (fn: (dir: string) => Promise<void>) => {
+    const dir = mkdtempSync(join(tmpdir(), 'seer-glb-shared-'));
+    try {
+      await fn(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const reader = (base: string) => (uri: string) => {
+    try {
+      return new Uint8Array(readFileSync(join(base, uri)));
+    } catch {
+      return undefined;
+    }
+  };
+
+  it('moves every embedded image to the shared dir, verified by pixels, and decodes to a plain GLB', async () => {
+    await withDir(async (dir) => {
+      const store = new SharedTextureStore(join(dir, 'model-textures'));
+      const r = await compressGlb(src, {
+        ...DEFAULT_GLB_COMPRESSION,
+        extrasTextureRefs: EXTRAS_REFS,
+        sharedTextures: { store, uriPrefix: '../model-textures/' },
+      });
+      expect(r.imagesShared).toBe(3);
+      const j = glbJson(r.glb);
+      for (const image of j.images) {
+        expect(image.bufferView).toBeUndefined();
+        expect(image.uri).toMatch(/^\.\.\/model-textures\/(base|normal|data)\.(webp|png)$/);
+      }
+      expect(j.asset.extras.SEER_glb_compress).toEqual({
+        textures: 'webp-lossless',
+        geometry: 'lossless',
+        images: 'shared',
+      });
+      expect(j.extensionsRequired).toContain('EXT_texture_webp');
+      expect(readdirSync(join(dir, 'model-textures')).sort()).toEqual(
+        j.images.map((i: { uri: string }) => i.uri.split('/').pop()).sort(),
+      );
+      // The smooth base colour compresses as WebP; the noise normal map is smaller as PNG and stays PNG.
+      expect(j.images.find((i: { name: string }) => i.name === 'base').uri).toMatch(/\.webp$/);
+      expect(j.images.find((i: { name: string }) => i.name === 'normal').uri).toMatch(/\.png$/);
+      const meshes = join(dir, 'meshes');
+      const v = await verifyCompressedGlb(src, r.glb, {
+        extrasTextureRefs: EXTRAS_REFS,
+        validator: true,
+        outImage: reader(meshes),
+        externalResource: async (uri) => reader(meshes)(uri) ?? new Uint8Array(0),
+      });
+      expect(v).toEqual({ problems: [], validated: true });
+      // Decoded: accessors readable by parseGLB even though the shared files stay WebP.
+      const plain = await decompressGlb(r.glb, { extrasTextureRefs: EXTRAS_REFS });
+      const pj = glbJson(plain);
+      expect(pj.extensionsRequired ?? []).not.toContain('EXT_texture_webp');
+      expect(pj.extensionsUsed).toContain('EXT_texture_webp');
+      expect(() => parseGLB(plain)).not.toThrow();
+      // The shared file decodes to the same pixels as the embedded original.
+      const baseFile = j.images.find((i: { name: string }) => i.name === 'base').uri;
+      const shared = await decodeImagePixels(reader(meshes)(baseFile)!);
+      expect(samePixels(shared, readImage(parseGLB(src), 0))).toBe(true);
+    });
+  }, 60_000);
+
+  it('fails verification when a shared file holds other pixels, or is missing', async () => {
+    await withDir(async (dir) => {
+      const store = new SharedTextureStore(join(dir, 'model-textures'));
+      const r = await compressGlb(src, {
+        ...DEFAULT_GLB_COMPRESSION,
+        extrasTextureRefs: EXTRAS_REFS,
+        sharedTextures: { store, uriPrefix: '../model-textures/' },
+      });
+      const meshes = join(dir, 'meshes');
+      const j = glbJson(r.glb);
+      const baseUri: string = j.images.find((i: { name: string }) => i.name === 'base').uri;
+      writeFileSync(join(meshes, baseUri), Buffer.from(gradientPng(32)));
+      const v = await verifyCompressedGlb(src, r.glb, {
+        extrasTextureRefs: EXTRAS_REFS,
+        validator: false,
+        outImage: reader(meshes),
+      });
+      expect(v.problems.some((p) => /image 0: size changed/.test(p))).toBe(true);
+      rmSync(join(meshes, baseUri));
+      const w = await verifyCompressedGlb(src, r.glb, {
+        extrasTextureRefs: EXTRAS_REFS,
+        validator: false,
+        outImage: reader(meshes),
+      });
+      expect(w.problems.some((p) => /image 0: output image .* not found/.test(p))).toBe(true);
+      // Without a resolver the moved images cannot be checked: that is a problem too, not a pass.
+      const x = await verifyCompressedGlb(src, r.glb, {
+        extrasTextureRefs: EXTRAS_REFS,
+        validator: false,
+      });
+      expect(x.problems.length).toBeGreaterThan(0);
+    });
+  }, 60_000);
+
+  it('writes each texture once across models, renames a name taken by other pixels, and names by hash on request', async () => {
+    await withDir(async (dir) => {
+      const store = new SharedTextureStore(join(dir, 'tex'));
+      const opts = {
+        ...DEFAULT_GLB_COMPRESSION,
+        extrasTextureRefs: EXTRAS_REFS,
+        sharedTextures: { store, uriPrefix: '../tex/' },
+      };
+      await compressGlb(src, opts);
+      const second = await compressGlb(src, opts);
+      expect(store.stats).toMatchObject({ puts: 6, created: 3, reused: 3, renamed: 0 });
+      expect(glbJson(second.glb).images.map((i: { uri: string }) => i.uri)).toEqual(
+        glbJson((await compressGlb(src, opts)).glb).images.map((i: { uri: string }) => i.uri),
+      );
+      // A different image under an existing name gets a pixel-hash suffix.
+      const j = glbJson(src);
+      j.images[0].name = 'data';
+      const clash = await compressGlb(replaceGlbJson(src, j), opts);
+      const uris = glbJson(clash.glb).images.map((i: { uri: string }) => i.uri);
+      expect(uris[0]).toMatch(/^\.\.\/tex\/data-[0-9a-f]{8}\.webp$/);
+      expect(store.stats.renamed).toBe(1);
+      // A fresh store over the same directory finds the existing files by pixels (another process, a rerun).
+      const again = new SharedTextureStore(join(dir, 'tex'));
+      await compressGlb(src, { ...opts, sharedTextures: { store: again, uriPrefix: '../tex/' } });
+      expect(again.stats).toMatchObject({ created: 0, reused: 3 });
+      const hashed = new SharedTextureStore(join(dir, 'hashed'), { naming: 'hash' });
+      const h = await compressGlb(src, {
+        ...opts,
+        sharedTextures: { store: hashed, uriPrefix: '' },
+      });
+      for (const image of glbJson(h.glb).images)
+        expect(image.uri).toMatch(/^[0-9a-f]{16}\.(webp|png)$/);
+    });
+  }, 60_000);
+
+  it('refuses lossy textures and a prefix without a trailing slash', async () => {
+    const store = new SharedTextureStore(join(tmpdir(), 'seer-never-written'), { dryRun: true });
+    await expect(
+      compressGlb(src, {
+        textures: 'webp',
+        geometry: 'lossless',
+        sharedTextures: { store, uriPrefix: 't/' },
+      }),
+    ).rejects.toThrow(/lossless only/);
+    await expect(
+      compressGlb(src, { ...DEFAULT_GLB_COMPRESSION, sharedTextures: { store, uriPrefix: 't' } }),
+    ).rejects.toThrow(/end in '\/'/);
+  });
+
+  it('directory pass: converts embedded (also already-compressed) GLBs in place, then skips them', async () => {
+    await withDir(async (dir) => {
+      const meshes = join(dir, 'meshes');
+      mkdirSync(meshes);
+      writeFileSync(join(meshes, 'a.glb'), src);
+      writeFileSync(join(meshes, 'b.glb'), compressed); // embedded WebP, as a tree compressed before the switch
+      expect(sharedTextureUriPrefix(join(meshes, 'a.glb'), join(dir, 'model-textures'))).toBe(
+        '../model-textures/',
+      );
+      const opts = {
+        ...DEFAULT_GLB_COMPRESSION,
+        extrasTextureRefs: EXTRAS_REFS,
+        validator: false as const,
+        sharedTextures: { dir: join(dir, 'model-textures') },
+        log: () => {},
+      };
+      // The embedded-image GLB counts as done for the embedded stage, not for the shared one.
+      expect(alreadyCompressed(compressed, opts)).toBe(false);
+      const dry = await compressGlbDir(meshes, { ...opts, dryRun: true });
+      expect(dry).toMatchObject({ compressed: 2, failed: [] });
+      expect(readdirSync(dir)).toEqual(['meshes']);
+      const r = await compressGlbDir(meshes, opts);
+      expect(r).toMatchObject({ files: 2, compressed: 2, skipped: 0, failed: [] });
+      expect(readdirSync(join(dir, 'model-textures'))).toHaveLength(3);
+      const a = new Uint8Array(readFileSync(join(meshes, 'a.glb')));
+      const b = new Uint8Array(readFileSync(join(meshes, 'b.glb')));
+      expect(alreadyCompressed(a, opts)).toBe(true);
+      expect(glbJson(a).images).toEqual(glbJson(b).images);
+      const again = await compressGlbDir(meshes, opts);
+      expect(again).toMatchObject({ compressed: 0, skipped: 2 });
+    });
+  }, 60_000);
 });

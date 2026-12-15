@@ -13,6 +13,30 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- `@seer-project/gltf/compress`: **shared textures**, the approved
+  (2026-12-16) variant of the GLB convention for trees whose models reuse
+  the same textures. Geometry, skins and animation stay in each GLB; every
+  image is written once to a shared directory (lossless WebP, PNG where
+  smaller) and named by relative `images[].uri`. README section "Shared
+  textures: external WebP files" (when to use it, with flower's numbers,
+  what it costs, how to switch it on).
+  - `SharedTextureStore(dir, { naming: 'name' | 'hash' })`: dedupes by
+    decoded pixels, names files after the image (a taken name with other
+    pixels gets a pixel-hash suffix), writes atomically, reuses files
+    already in the directory.
+  - `sharedTextures` option on `compressGlb` (`{ store, uriPrefix }`),
+    `compressGlbDir` and `compressGlbOutputs` (`{ dir, naming? }`); the CLI's
+    `--shared-textures <dir>` / `--shared-naming`. `alreadyCompressed`
+    treats a file as done once no image is embedded; the stage stamp gains
+    `images: 'shared'`. `sharedTextureUriPrefix(glbFile, dir)`.
+  - `verifyCompressedGlb` options `srcImage` / `outImage`: external images
+    are compared pixel for pixel against the source's, whatever the
+    encoding; a moved image that cannot be found fails verification.
+    `glbSummary(..., { imagePlacement: false })` compares the image count
+    only.
+  - `decodeImagePixels` / `samePixels` (8-bit RGBA via `sharp`).
+  - `decompressGlb(bytes, { images: 'keep' })` decodes geometry only.
+
 - `@seer-project/gltf/compress` (new subpath, Node-only): GLB compression
   for exporters and the decode path back for Node tools. Seer 3D projects
   write every GLB with `EXT_meshopt_compression` geometry and
@@ -197,6 +221,10 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
     parameter type.
 
 ### Fixed
+
+- `decompressGlb`: a GLB whose only WebP images are external no longer
+  keeps `EXT_texture_webp` in `extensionsRequired` after decoding, so
+  `parseGLB` reads its accessors (it stays in `extensionsUsed`).
 
 - `@seer-project/3ds` — `decompressLz13` unwraps the stored `.lz` wrapper
   (`00` + u24 `fileSize-4` + raw payload, 31 Fates files), which previously

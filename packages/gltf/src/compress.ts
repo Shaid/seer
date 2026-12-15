@@ -7,6 +7,10 @@
  * `@gltf-transform/extensions`, `meshoptimizer` and `sharp`;
  * `@gltf-transform/functions` only for `reorder`/`quantize`, and
  * `gltf-validator` for the validator layer of `verifyCompressedGlb`.
+ *
+ * Shared textures (`SharedTextureStore`, the `sharedTextures` option): the
+ * variant for trees whose models reuse the same textures, where each image is
+ * written once to a shared directory and the GLBs name it by relative URI.
  */
 export {
   DEFAULT_GLB_COMPRESSION,
@@ -29,7 +33,19 @@ export {
   type GlbCompressOptions,
   type GlbCompressResult,
   type DecompressGlbOptions,
+  type SharedTexturesOption,
 } from './glb-compress.js';
+export {
+  SharedTextureStore,
+  decodeImagePixels,
+  samePixels,
+  sharedTextureBaseName,
+  type ImagePixels,
+  type SharedTexture,
+  type SharedTextureNaming,
+  type SharedTextureStats,
+  type SharedTextureStoreOptions,
+} from './glb-shared-textures.js';
 export {
   glbSummary,
   sameTriangles,
@@ -43,6 +59,8 @@ export {
   compressGlbOutputs,
   glbCompressionDisabled,
   readGlbHead,
+  sharedTextureUriPrefix,
   type CompressDirOptions,
+  type SharedTexturesDirOption,
   type CompressDirResult,
 } from './glb-compress-dir.js';

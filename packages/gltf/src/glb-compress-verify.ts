@@ -14,12 +14,17 @@
  *    corners may be rotated (meshopt's index codec does that) but the
  *    winding may not change. Embedded images must decode pixel-identical,
  *    except images the lossy `webp` mode was allowed to touch (size only).
+ *    External images are compared too when their files can be read
+ *    (`srcImage` / `outImage`), whatever their encoding, so a GLB whose
+ *    images moved to shared files (`sharedTextures`) is checked pixel for
+ *    pixel against the embedded originals.
  * 3. Optionally the Khronos `gltf-validator` (an optional peer): errors the
  *    source already had are not counted against the output.
  */
 import { isDeepStrictEqual } from 'node:util';
 import { parseGLB, readAccessor, type GlbFile } from './reader.js';
 import { readImage } from './node.js';
+import { decodeImagePixels, samePixels, type ImagePixels } from './glb-shared-textures.js';
 import {
   decompressGlb,
   glbJson,
@@ -38,6 +43,7 @@ import {
 export function glbSummary(
   glb: Uint8Array,
   extrasTextureRefs: readonly (readonly string[])[] = [],
+  opts: { imagePlacement?: boolean } = {},
 ): Record<string, unknown> {
   const j = glbJson(glb);
   const prims = (j.meshes ?? []).flatMap((m: any) => m.primitives);
@@ -119,11 +125,16 @@ export function glbSummary(
         )
         .join(','),
     ),
-    images: (j.images ?? []).map((i: any) =>
-      isExternalImage(i)
-        ? `uri:${i.uri.replace(/\.(png|webp)$/i, '')}`
-        : `embedded:${i.name ?? ''}`,
-    ),
+    // With `imagePlacement: false` (images may move between embedded and shared files) only the count is
+    // structural; which pixels each index holds is checked by `verifyCompressedGlb`'s image layer.
+    images:
+      opts.imagePlacement === false
+        ? (j.images ?? []).length
+        : (j.images ?? []).map((i: any) =>
+            isExternalImage(i)
+              ? `uri:${i.uri.replace(/\.(png|webp)$/i, '')}`
+              : `embedded:${i.name ?? ''}`,
+          ),
     extras,
   };
 }
@@ -138,6 +149,13 @@ export interface VerifyCompressedGlbOptions extends Partial<
   validator?: boolean | 'auto';
   /** Loads an external image/buffer URI for the validator (without it, external URIs are reported unloaded). */
   externalResource?: (uri: string) => Promise<Uint8Array>;
+  /**
+   * Reads an external image of the source GLB by its URI (`undefined` when
+   * absent). With it, external source images are compared by pixels.
+   */
+  srcImage?: (uri: string) => Uint8Array | undefined;
+  /** As `srcImage`, for the output GLB (e.g. `SharedTextureStore.read` on the resolved path). */
+  outImage?: (uri: string) => Uint8Array | undefined;
 }
 
 export interface VerifyCompressedGlbResult {
@@ -281,40 +299,79 @@ function compareData(
       );
     });
   });
+}
+
+/** The encoded bytes of image `i` (embedded, `data:`, or external through `resolve`), or `undefined` for an unresolvable external one. */
+function imageBytes(
+  glb: GlbFile,
+  i: number,
+  resolve: ((uri: string) => Uint8Array | undefined) | undefined,
+): Uint8Array | undefined {
+  const img: any = glb.json.images?.[i];
+  if (isExternalImage(img)) return resolve?.(img.uri);
+  if (typeof img?.uri === 'string')
+    return Buffer.from(img.uri.slice(img.uri.indexOf(',') + 1), 'base64');
+  const bv = glb.json.bufferViews[img.bufferView];
+  return glb.bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength);
+}
+
+async function compareImages(
+  src: GlbFile,
+  out: GlbFile,
+  opts: VerifyCompressedGlbOptions,
+  problems: string[],
+) {
   const slots = imageSlots(src.json as any, opts.extrasTextureRefs ?? []);
-  (src.json.images ?? []).forEach((img, i) => {
-    if (isExternalImage(img)) return;
+  const srcImages: any[] = src.json.images ?? [];
+  const outImages: any[] = out.json.images ?? [];
+  if (srcImages.length !== outImages.length)
+    return void problems.push(`image count ${srcImages.length} -> ${outImages.length}`);
+  for (let i = 0; i < srcImages.length; i++) {
+    const srcExternal = isExternalImage(srcImages[i]);
+    const outExternal = isExternalImage(outImages[i]);
     try {
-      const a = readImage(src, i);
-      const b = readImage(out, i);
-      if (a.width !== b.width || a.height !== b.height)
-        return void problems.push(`image ${i}: size changed`);
+      let a: ImagePixels;
+      let b: ImagePixels;
+      if (!srcExternal && !outExternal && !opts.srcImage && !opts.outImage) {
+        // Both embedded (PNG after decoding): the package's own PNG reader, as before.
+        a = readImage(src, i);
+        b = readImage(out, i);
+      } else {
+        const sa = imageBytes(src, i, opts.srcImage);
+        const ob = imageBytes(out, i, opts.outImage);
+        // An external image nobody can read is not compared (the stage never reads external images it was given)...
+        if (srcExternal && !sa) continue;
+        // ...but an image that moved out of the GLB must be found and match.
+        if (!sa) throw new Error('source bytes unavailable');
+        if (!ob) throw new Error(`output image ${outImages[i].uri ?? ''} not found`);
+        a = await decodeImagePixels(sa);
+        b = await decodeImagePixels(ob);
+      }
+      if (a.width !== b.width || a.height !== b.height) {
+        problems.push(`image ${i}: size changed`);
+        continue;
+      }
       const lossyAllowed =
         opts.textures === 'webp' &&
         slots[i]?.size &&
         [...slots[i]].every((s) => s === 'baseColorTexture');
-      if (!lossyAllowed && !Buffer.from(a.rgba).equals(Buffer.from(b.rgba)))
-        problems.push(`image ${i}: pixels differ`);
+      if (!lossyAllowed && !samePixels(a, b)) problems.push(`image ${i}: pixels differ`);
     } catch (e) {
       problems.push(`image ${i}: ${(e as Error).message}`);
     }
-  });
+  }
 }
 
 /**
- * `parseGLB` on a decoded GLB. External WebP images keep `EXT_texture_webp`
- * required after decoding (the files they name are WebP), which `parseGLB`
- * refuses; that requirement says nothing about the accessors compared here,
- * so it is dropped from this parse-only copy.
+ * `parseGLB` on a decoded GLB. A file decoded with `images: 'keep'` can
+ * still embed WebP, so `EXT_texture_webp` may be required; that says nothing
+ * about the accessors compared here (images are decoded separately), so it
+ * is dropped from this parse-only copy.
  */
 function parseDecoded(glb: Uint8Array): GlbFile {
   const j = glbJson(glb);
   const req: string[] | undefined = j.extensionsRequired;
   if (!req?.includes('EXT_texture_webp')) return parseGLB(glb);
-  const embeddedWebp = (j.images ?? []).some(
-    (i: any) => !isExternalImage(i) && i.mimeType === 'image/webp',
-  );
-  if (embeddedWebp) return parseGLB(glb);
   j.extensionsRequired = req.filter((e) => e !== 'EXT_texture_webp');
   return parseGLB(replaceGlbJson(glb, j));
 }
@@ -347,12 +404,18 @@ export async function verifyCompressedGlb(
 ): Promise<VerifyCompressedGlbResult> {
   const problems: string[] = [];
   const refs = opts.extrasTextureRefs ?? [];
-  if (!isDeepStrictEqual(glbSummary(src, refs), glbSummary(out, refs)))
+  // Images may move between the GLB and shared files when either side's external images can be read.
+  const placement = { imagePlacement: !(opts.srcImage || opts.outImage) };
+  if (!isDeepStrictEqual(glbSummary(src, refs, placement), glbSummary(out, refs, placement)))
     problems.push('structure, transforms, factors or extras differ (glbSummary)');
   try {
-    const srcPlain = parseDecoded(await decompressGlb(src, { extrasTextureRefs: refs }));
-    const outPlain = parseDecoded(await decompressGlb(out, { extrasTextureRefs: refs }));
+    // When images may have moved, pixels are decoded from whatever encoding each side holds (sharp), so the
+    // decode skips converting embedded WebP to PNG.
+    const images = placement.imagePlacement ? 'png' : 'keep';
+    const srcPlain = parseDecoded(await decompressGlb(src, { extrasTextureRefs: refs, images }));
+    const outPlain = parseDecoded(await decompressGlb(out, { extrasTextureRefs: refs, images }));
     compareData(srcPlain, outPlain, opts, problems);
+    await compareImages(srcPlain, outPlain, opts, problems);
   } catch (e) {
     problems.push(`decode: ${(e as Error).message}`);
   }

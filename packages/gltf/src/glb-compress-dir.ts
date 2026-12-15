@@ -12,6 +12,11 @@
  * it runs the pass over the given output directories with the lossless
  * defaults, honours the opt-out (`--no-compress-glb` or
  * `SEER_GLB_COMPRESS=0`), and throws when any file failed verification.
+ *
+ * With `sharedTextures: { dir }` both move every embedded image into that
+ * shared directory (one `SharedTextureStore` for the pass; each GLB gets a
+ * relative URI to it) and verify each image by pixels against the embedded
+ * original (README, "Shared textures: external WebP files").
  */
 import {
   closeSync,
@@ -26,7 +31,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import {
   DEFAULT_GLB_COMPRESSION,
   GLB_COMPRESS_STAMP,
@@ -38,6 +43,7 @@ import {
   type GlbCompressOptions,
 } from './glb-compress.js';
 import { verifyCompressedGlb, type VerifyCompressedGlbOptions } from './glb-compress-verify.js';
+import { SharedTextureStore, type SharedTextureNaming } from './glb-shared-textures.js';
 
 /** The GLB header and JSON chunk only, without reading the BIN chunk. */
 export function readGlbHead(file: string): Uint8Array {
@@ -67,7 +73,7 @@ export function readGlbHead(file: string): Uint8Array {
  */
 export function alreadyCompressed(
   glb: Uint8Array,
-  opts: Pick<GlbCompressOptions, 'textures' | 'geometry'>,
+  opts: Pick<GlbCompressOptions, 'textures' | 'geometry'> & { sharedTextures?: unknown },
 ): boolean {
   const j = glbJson(glb);
   const used: string[] = j.extensionsUsed ?? [];
@@ -78,6 +84,9 @@ export function alreadyCompressed(
     used.includes('EXT_meshopt_compression') ||
     used.includes('KHR_draco_mesh_compression');
   const stamped: unknown = j.asset?.extras?.[GLB_COMPRESS_STAMP]?.textures;
+  // Shared textures: done when no image is left inside the file.
+  if (opts.sharedTextures)
+    return geometryDone && !(j.images ?? []).some((i: { uri?: string }) => !isExternalImage(i));
   const texturesDone =
     opts.textures === 'keep' ||
     opts.textures === 'png' ||
@@ -89,7 +98,30 @@ export function alreadyCompressed(
   return geometryDone && texturesDone;
 }
 
-export interface CompressDirOptions extends GlbCompressOptions {
+/** `CompressDirOptions.sharedTextures`: the shared texture directory of a tree. */
+export interface SharedTexturesDirOption {
+  /** The shared directory (absolute, or relative to the working directory), e.g. `<tree>/model-textures`. */
+  dir: string;
+  /** File naming (default `name`; see `SharedTextureStore`). */
+  naming?: SharedTextureNaming;
+  /** A store to use instead of a new one (to share one across several passes and read its stats). */
+  store?: SharedTextureStore;
+}
+
+/** The relative URI prefix from a GLB's directory to the shared directory (`'../model-textures/'`). */
+export function sharedTextureUriPrefix(glbFile: string, texturesDir: string): string {
+  const rel = relative(dirname(resolve(glbFile)), resolve(texturesDir))
+    .split(sep)
+    .join('/');
+  return rel === '' ? '' : `${rel}/`;
+}
+
+export interface CompressDirOptions extends Omit<GlbCompressOptions, 'sharedTextures'> {
+  /**
+   * Shared textures: every embedded image moves to this directory (see the
+   * file header). External images already in a GLB stay as they are.
+   */
+  sharedTextures?: SharedTexturesDirOption;
   /** Files compressed concurrently (default 4). */
   jobs?: number;
   /** Compress and verify, but write nothing. */
@@ -144,6 +176,15 @@ export async function compressGlbDir(
   assertTextureCodec(opts.textureCodec);
   const log = opts.log ?? ((l: string) => console.log(l));
   const files = listGlbs(dir);
+  const shared = opts.sharedTextures;
+  const store = shared
+    ? (shared.store ??
+      new SharedTextureStore(resolve(shared.dir), {
+        naming: shared.naming,
+        webpEffort: opts.webpEffort,
+        dryRun: opts.dryRun,
+      }))
+    : undefined;
   // Per process: two runs over the same tree must not share temp names.
   const tmp = join(dir, `.glb-compress-tmp-${process.pid}`);
   if (!opts.dryRun) mkdirSync(tmp, { recursive: true });
@@ -181,14 +222,39 @@ export async function compressGlbDir(
       try {
         const prepared = opts.prepare?.(file, src);
         if (prepared?.src) src = prepared.src;
-        const o: GlbCompressOptions = { ...opts, ...prepared?.options };
+        const o: GlbCompressOptions = {
+          ...opts,
+          sharedTextures: undefined,
+          ...(store
+            ? { sharedTextures: { store, uriPrefix: sharedTextureUriPrefix(file, store.dir) } }
+            : {}),
+          ...prepared?.options,
+        };
         const r = await compressGlb(src, o);
+        // External images resolve relative to the GLB; the store answers for files it holds in a dry run.
+        const local = (uri: string) => {
+          const path = resolve(dirname(file), decodeURI(uri));
+          return store
+            ? store.read(path)
+            : existsSync(path)
+              ? new Uint8Array(readFileSync(path))
+              : undefined;
+        };
         const { problems } = await verifyCompressedGlb(src, r.glb, {
           textures: o.textures,
           extrasTextureRefs: o.extrasTextureRefs,
           reorder: o.reorder,
           validator: opts.validator ?? 'auto',
-          externalResource: prepared?.externalResource,
+          externalResource:
+            prepared?.externalResource ??
+            (store
+              ? async (uri: string) => {
+                  const b = local(uri);
+                  if (!b) throw new Error(`not found: ${uri}`);
+                  return b;
+                }
+              : undefined),
+          ...(store ? { srcImage: local, outImage: local } : {}),
         });
         if (problems.length > 0) throw new Error(problems.join('; '));
         if (!opts.dryRun) {
@@ -218,7 +284,10 @@ export async function compressGlbDir(
   }
   log(
     `${dir}: ${res.compressed} compressed, ${res.skipped} already compressed, ${res.failed.length} failed; ` +
-      `${(res.bytesBefore / 1e9).toFixed(3)} -> ${(res.bytesAfter / 1e9).toFixed(3)} GB`,
+      `${(res.bytesBefore / 1e9).toFixed(3)} -> ${(res.bytesAfter / 1e9).toFixed(3)} GB` +
+      (store
+        ? `; shared textures ${store.dir}: ${store.stats.created} written (${(store.stats.createdBytes / 1e9).toFixed(3)} GB), ${store.stats.reused} reused`
+        : ''),
   );
   for (const f of res.failed) log(`  FAILED ${f}`);
   return res;

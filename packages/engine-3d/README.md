@@ -459,6 +459,13 @@ opt-out, `readGlbFile` for Node readers, uncompressed input only for
 importers and goldens) is in `@seer-project/gltf`'s README, "The
 GLB-everywhere convention".
 
+**Shared textures.** A project whose models reuse the same textures may
+ship them as shared external WebP files that each GLB names by relative
+`images[].uri` (`@seer-project/gltf`'s README, "Shared textures: external
+WebP files"). These loaders need nothing extra: `GLTFLoader` resolves the
+URI relative to the GLB's URL and loads the image like any external one.
+Serve the shared directory beside the models (and `.webp` as `image/webp`).
+
 **Texture codec: WebP or KTX2.** Only WebP is implemented, and these loaders
 need nothing extra for it. WebP textures decode to full RGBA in GPU memory
 but stay ordinary bitmaps, so CPU pixel reads (canvas `getImageData` on a
