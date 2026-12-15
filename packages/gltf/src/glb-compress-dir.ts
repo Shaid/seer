@@ -33,6 +33,7 @@ import {
   assertTextureCodec,
   compressGlb,
   glbJson,
+  hasBinaryData,
   isExternalImage,
   type GlbCompressOptions,
 } from './glb-compress.js';
@@ -71,6 +72,7 @@ export function alreadyCompressed(
   const j = glbJson(glb);
   const used: string[] = j.extensionsUsed ?? [];
   const geometryDone =
+    !hasBinaryData(j) ||
     opts.geometry === 'off' ||
     opts.geometry === 'decode' ||
     used.includes('EXT_meshopt_compression') ||

@@ -505,3 +505,43 @@ describe('texture codec', () => {
     }
   });
 });
+
+describe('edge cases found adopting the stage (lucina, 2026-12-15)', () => {
+  /** A GLB with only a JSON chunk: no buffers, as an exporter writes a camera with no animation. */
+  function jsonOnlyGlb(json: unknown): Uint8Array {
+    let text = JSON.stringify(json);
+    while (text.length % 4 !== 0) text += ' ';
+    const body = new TextEncoder().encode(text);
+    const out = new Uint8Array(12 + 8 + body.byteLength);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, 0x46546c67, true);
+    dv.setUint32(4, 2, true);
+    dv.setUint32(8, out.byteLength, true);
+    dv.setUint32(12, body.byteLength, true);
+    dv.setUint32(16, 0x4e4f534a, true);
+    out.set(body, 20);
+    return out;
+  }
+
+  it('treats an empty node name as no name (glTF-Transform drops it)', async () => {
+    const json = glbJson(src);
+    json.nodes[0].name = '';
+    const named = replaceGlbJson(src, json);
+    const r = await compressGlb(named);
+    expect(isCompressedGlb(r.glb)).toBe(true);
+    expect((await verifyCompressedGlb(named, r.glb)).problems).toEqual([]);
+  });
+
+  it('leaves a GLB with no binary data unchanged and counts it as done', async () => {
+    const cam = jsonOnlyGlb({
+      asset: { version: '2.0' },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: 'camera', camera: 0, translation: [0, 1, 2] }],
+      cameras: [{ type: 'perspective', perspective: { yfov: 0.8, znear: 0.1 } }],
+    });
+    const r = await compressGlb(cam);
+    expect(r.glb).toBe(cam);
+    expect(alreadyCompressed(cam, DEFAULT_GLB_COMPRESSION)).toBe(true);
+  });
+});

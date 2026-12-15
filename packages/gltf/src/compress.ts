@@ -21,6 +21,7 @@ export {
   isExternalImage,
   imageSlots,
   glbJson,
+  hasBinaryData,
   replaceGlbJson,
   type GlbTextureMode,
   type GlbTextureCodec,

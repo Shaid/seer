@@ -142,6 +142,14 @@ export interface GlbCompressResult {
   imagesRewritten: number;
 }
 
+/** Whether a glTF JSON references any binary data (buffer views or embedded images); one with none has nothing to compress. */
+export function hasBinaryData(json: Record<string, any>): boolean {
+  return (
+    (json.bufferViews ?? []).length > 0 ||
+    (json.buffers ?? []).some((b: any) => (b.byteLength ?? 0) > 0)
+  );
+}
+
 /** Extensions that mean a GLB carries compressed geometry or textures. */
 export const GLB_COMPRESSION_EXTENSIONS: readonly string[] = [
   'EXT_meshopt_compression',
@@ -393,7 +401,8 @@ function restoreExactValues(src: Record<string, any>, out: Record<string, any>):
     throw new Error(`compressGlb: node count changed (${srcNodes.length} -> ${outNodes.length})`);
   srcNodes.forEach((n, i) => {
     const o = outNodes[i];
-    if ((n.name ?? null) !== (o.name ?? null))
+    // glTF-Transform drops an empty name, so "" and no name are the same node name here.
+    if ((n.name || null) !== (o.name || null))
       throw new Error(`compressGlb: node ${i} name changed (${n.name} -> ${o.name})`);
     for (const k of ['translation', 'rotation', 'scale', 'matrix']) {
       if (n[k] === undefined) delete o[k];
@@ -427,8 +436,21 @@ export async function compressGlb(
   opts: GlbCompressOptions = DEFAULT_GLB_COMPRESSION,
 ): Promise<GlbCompressResult> {
   assertTextureCodec(opts.textureCodec);
-  const io = await getIO();
   const srcJson = glbJson(input);
+  if (!hasBinaryData(srcJson)) {
+    // Nothing to compress (e.g. a camera GLB with no animation: no buffer at all). Writing it through glTF-Transform
+    // would add a zero-length buffer that gltf-validator rejects, so the file comes back unchanged.
+    return {
+      glb: input,
+      inputBytes: input.byteLength,
+      outputBytes: input.byteLength,
+      imagesWebp: 0,
+      imagesKeptPng: 0,
+      extrasRefsRemapped: 0,
+      imagesRewritten: 0,
+    };
+  }
+  const io = await getIO();
   const refs = opts.extrasTextureRefs ?? [];
   const srcSlots = imageSlots(srcJson, refs);
   const { doc, external } = await readGlb(io, input, srcJson);
