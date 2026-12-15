@@ -172,6 +172,10 @@ Use these confidence labels consistently:
 - **rendered** — produces coherent pixels or audio but lacks an independent
   oracle;
 - **hypothesis** — plausible, unresolved, or inferred from weak evidence.
+- **stand-in** — a deliberately approximate or placeholder implementation
+  (a plain divide where the original uses a lookup table, a constant where the
+  original computes a value). Say what it replaces and what would retire it;
+  it is never evidence for a claim.
 
 A "confirmed" label must rest on a check that **could have failed**. The
 2026-11-13/18 cross-project codebreaker audits found the same failure modes in
@@ -198,6 +202,16 @@ most repositories; avoid them:
 - **A plausible render is `rendered`, not `confirmed`.** Wrong plane counts,
   strides, palettes and label permutations routinely produce clean-looking
   images.
+- **Grade ports exactly, on identical inputs.** When the oracle is the
+  original routine itself (run in an interpreter or emulator), give the oracle
+  and the TypeScript port the same inputs and compare every output (returns,
+  memory written, events, RNG draws). Report deviations over the full vector
+  set, and run null controls on the comparison as well as on the port.
+- **Keep retail material out of git, and tests honest about it.** Do not
+  commit original text, art, bytes or constants derived from them (vectors may
+  be synthetic, or hold retail-derived values only as hashes). Tests that need
+  the user's original files must skip, not fail, when `data/` is absent: use
+  `describeIfData` from the scaffold's `tools/shared/describe-if-data.ts`.
 - **Use the free oracles.** Before building a bespoke check, look for a
   sibling port or region with byte-identical data, the game's own manual or
   tables, and published SPC/sound rips or community dumps.

@@ -1,0 +1,14 @@
+/**
+ * Tests that need the user's original game files skip, not fail, when
+ * `data/` is absent (a fresh clone or CI has none):
+ *
+ *   import { describeIfData } from '../describe-if-data.ts';
+ *   describeIfData('decoder vs real file', () => { ... });
+ */
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe } from 'vitest';
+
+export const HAS_DATA = existsSync(resolve('data', '<%= it.game %>', '<%= it.platform %>'));
+
+export const describeIfData: typeof describe = HAS_DATA ? describe : (describe.skip as typeof describe);

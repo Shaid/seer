@@ -54,6 +54,17 @@ seer.config.ts       Pipeline configuration
   grading ports against recorded vectors and extracting data; original code
   never runs in the play path. See the
   [architecture overview §10](https://github.com/Shaid/seer/blob/main/docs/architecture-overview.md).
+- The dev server does not serve `data/`; the browser can only read
+  `public/assets/`. `tools/shared/__tests__/bundle-boundary.test.ts` fails if
+  `src/main.ts` can reach anything under `tools/` or `data/`.
+- Every port is graded against the original routine on identical inputs with
+  null controls (a deliberately wrong variant must fail the same test).
+- Anything that must still run original code at run time goes in
+  `docs/runtime-exceptions.md` with a TODO id; the list may only shrink
+  (`tools/shared/__tests__/runtime-exceptions.test.ts`).
+- Tests that need your original files use `describeIfData` and skip when
+  `data/` is absent. Never commit original text, art, bytes or constants
+  derived from them.
 
 ## Learn more
 

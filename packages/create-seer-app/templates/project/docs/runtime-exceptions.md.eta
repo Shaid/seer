@@ -1,0 +1,15 @@
+# Run-time exceptions
+
+The browser version of <%= it.displayName %> is a native TypeScript
+reimplementation: original code never runs in the play path
+([architecture overview section 10](https://github.com/Shaid/seer/blob/main/docs/architecture-overview.md)).
+
+If a piece of original code (an interpreter, a protection gate, a script VM
+that cannot yet be ported) must temporarily run in the browser, list it here.
+Every row needs a TODO id and a replacement plan. The list may only shrink:
+`tools/shared/__tests__/runtime-exceptions.test.ts` fails when the number of
+rows exceeds its baseline, so adding one is a deliberate, reviewed edit of
+that test as well as of this table.
+
+| TODO id | Where | Why it must run | Replacement plan |
+|---------|-------|-----------------|------------------|

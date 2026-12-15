@@ -1,0 +1,32 @@
+/**
+ * The run-time exception list (docs/runtime-exceptions.md) may only shrink.
+ * Raising BASELINE is the explicit, reviewable act of adding an exception;
+ * every listed row must carry a TODO id and a replacement plan.
+ */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const BASELINE = 0;
+
+function exceptionRows(): string[][] {
+  const text = readFileSync(resolve('docs/runtime-exceptions.md'), 'utf8');
+  return text
+    .split('\n')
+    .filter((line) => line.startsWith('|'))
+    .map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()))
+    .filter((cells) => cells.length >= 4 && !/^-+$/.test(cells[0]!) && cells[0] !== 'TODO id');
+}
+
+describe('run-time exceptions', () => {
+  it('has no more rows than the baseline', () => {
+    expect(exceptionRows().length).toBeLessThanOrEqual(BASELINE);
+  });
+
+  it('every row names a TODO id and a replacement plan', () => {
+    for (const [id, , , plan] of exceptionRows()) {
+      expect(id).toMatch(/\S/);
+      expect(plan).toMatch(/\S/);
+    }
+  });
+});

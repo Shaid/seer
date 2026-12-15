@@ -32,6 +32,12 @@ sheets, which the browser loads like any standard web asset. The sole exception
 is audio, which may be decoded at runtime via WebAudio to avoid quality loss
 from transcoding.
 
+The raw `data/` directory is therefore never served to the browser: a dev
+server must not mount it (the scaffold's `vite.config.ts` has no such plugin),
+and the browser reads only extracted assets under `public/assets/`. Tools may
+read `data/`; the play path may not. (The audio exception means decoding
+extracted audio assets, not fetching original disc or ROM files.)
+
 **The pipeline is the product.** The browser engine is just a consumer of the
 pipeline's output.
 
@@ -71,7 +77,10 @@ re-populated from the user's originals alone. Derived output goes to
 
 **`tools/` may import from `src/`** (to reuse format decoders in the pipeline).
 **`src/` must never import from `tools/`** (no Node APIs in the browser bundle).
-This is enforced at the bundler level.
+This is enforced at the bundler level, and checked by a test: the scaffold's
+`tools/shared/__tests__/bundle-boundary.test.ts` bundles `src/main.ts` with
+esbuild and fails if any input comes from `tools/` or `data/`, with a null
+control that proves the check can fail.
 
 Canonical identifiers (game IDs, platform IDs, shared type definitions) live in
 `src/` so they are available to both zones without introducing reverse
@@ -422,3 +431,22 @@ mechanism on top of the generic shader.
    `docs/remake-runtime-interpreter-inventory.md` are the model). The
    platform recompilation surveys (`docs/*-recomp.md`) are background on
    analysis techniques, not a route to shipping.
+
+   How the rule is enforced in a scaffolded project:
+   - **Every port is graded exactly.** The original routine (run in an
+     oracle: interpreter, emulator, native harness) and the TypeScript port
+     get identical inputs, and every output they produce is compared:
+     return values, memory they write, events, random-number draws. Pass is
+     zero deviations over the whole vector set, not a sample.
+   - **Null controls.** For each port, a deliberately wrong variant (shifted
+     argument, flipped sign, off-by-one) must fail the same test, and the
+     comparator itself is checked by perturbing each compared channel.
+     A port with no failing control has not been shown to be graded at all.
+   - **Shrink-only exception list.** Run-time exceptions live in
+     `docs/runtime-exceptions.md`; `tools/shared/__tests__/runtime-exceptions.test.ts`
+     fails when the row count exceeds its baseline, so adding one is a
+     deliberate edit of both files.
+   - **Bundle-boundary guard** (§2, Dependency Rule).
+   - **Retail data stays out of git** (see `corpus-onboarding.md` §5): tests
+     that need the user's files use the scaffold's `describeIfData` and skip
+     when `data/` is absent.

@@ -54,6 +54,24 @@ describe('scaffold', () => {
     expect(existsSync(resolve(TMP, 'data-dir/data/mygame/amiga'))).toBe(true);
   });
 
+  it('ships the runtime-rule guards and does not serve raw data/', () => {
+    run('guards');
+    const dir = resolve(TMP, 'guards');
+    for (const f of [
+      'tools/shared/__tests__/bundle-boundary.test.ts',
+      'tools/shared/__tests__/runtime-exceptions.test.ts',
+      'tools/shared/describe-if-data.ts',
+      'docs/runtime-exceptions.md',
+    ]) {
+      expect(existsSync(resolve(dir, f)), f).toBe(true);
+    }
+    const vite = readFileSync(resolve(dir, 'vite.config.ts'), 'utf8');
+    expect(vite).not.toContain('serveDataDir');
+    expect(vite).not.toContain("'/data/'");
+    expect(JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8')).devDependencies.esbuild).toBeDefined();
+    expect(readFileSync(resolve(dir, 'tools/shared/describe-if-data.ts'), 'utf8')).toContain("'data', '");
+  });
+
   it('accepts a custom game ID', () => {
     run('custom-game', { game: 'foobar' });
     expect(existsSync(resolve(TMP, 'custom-game/data/foobar/amiga'))).toBe(true);
@@ -87,10 +105,13 @@ describe('scaffold', () => {
     // flagged that as a real problem — three sibling repos carried
     // byte-identical stale copies, one a 57-line-stale fork, and none would
     // ever receive a framework update. All three framework docs now follow
-    // the same link-not-copy pattern viewer.md set the precedent for: no
-    // local `docs/` directory is created at all, and README.md links out to
-    // GitHub for all three.
-    expect(existsSync(resolve(dir, 'docs'))).toBe(false);
+    // the same link-not-copy pattern viewer.md set the precedent for: none of
+    // the three is copied locally, and README.md links out to GitHub for all
+    // three. (`docs/runtime-exceptions.md` is the project's own file, not a
+    // vendored framework doc, so `docs/` itself may exist.)
+    for (const vendored of ['architecture-overview.md', 'boilerplate-guide.md', 'viewer.md']) {
+      expect(existsSync(resolve(dir, 'docs', vendored)), vendored).toBe(false);
+    }
     const readme = readFileSync(resolve(dir, 'README.md'), 'utf-8');
     expect(readme).toContain('github.com/Shaid/seer/blob/main/docs/architecture-overview.md');
     expect(readme).toContain('github.com/Shaid/seer/blob/main/docs/boilerplate-guide.md');

@@ -42,6 +42,7 @@ export function scaffold(targetDir: string, options: ScaffoldOptions = {}): void
     '',
     'src/data',
     'src/engine',
+    'docs',
     `data/${game}/${platform}`,
     'tools/shared/__tests__',
     `tools/${game}`,
@@ -108,6 +109,14 @@ export function scaffold(targetDir: string, options: ScaffoldOptions = {}): void
     p('tools/shared/__tests__/game-config.test.ts'),
     render('tools/shared/__tests__/game-config.test.ts.eta', ctx),
   );
+  write(p('tools/shared/describe-if-data.ts'), render('tools/shared/describe-if-data.ts.eta', ctx));
+  // Guard tests for the "native TypeScript, extracted data only" rule.
+  for (const guard of ['bundle-boundary', 'runtime-exceptions']) {
+    write(
+      p(`tools/shared/__tests__/${guard}.test.ts`),
+      render(`tools/shared/__tests__/${guard}.test.ts.eta`, ctx),
+    );
+  }
   write(p('tools/extract-game-data.ts'), render('tools/extract-game-data.ts.eta', ctx));
   write(p(`tools/${game}/export-game-data.ts`), render('tools/game/export-game-data.ts.eta', ctx));
   write(p(`tools/${game}/build-assets.ts`), render('tools/game/build-assets.ts.eta', ctx));
@@ -122,6 +131,7 @@ export function scaffold(targetDir: string, options: ScaffoldOptions = {}): void
 
   write(p('seer.config.ts'), render('seer.config.ts.eta', ctx));
   write(p('README.md'), render('README.md.eta', ctx));
+  write(p('docs/runtime-exceptions.md'), render('docs/runtime-exceptions.md.eta', ctx));
 
   console.log(`Scaffolded ${displayName} project at ${targetDir}`);
   console.log('  Next steps:');

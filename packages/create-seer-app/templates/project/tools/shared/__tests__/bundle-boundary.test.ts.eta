@@ -1,0 +1,47 @@
+/**
+ * Standing rule (architecture-overview.md section 10): the browser runs only
+ * native TypeScript over extracted data. Nothing under `tools/` (interpreters,
+ * emulators, harnesses, Node-only code) and nothing from the raw `data/`
+ * directory may be reachable from the browser entry point.
+ *
+ * Bundles `src/main.ts` and fails if any input comes from `tools/` or `data/`.
+ * Null control: bundling an entry that does import from `tools/` must trip
+ * the same check, so the guard is known to be able to fail.
+ */
+import { build } from 'esbuild';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+async function bundleInputs(entry: string, platform: 'browser' | 'node' = 'browser'): Promise<string[]> {
+  const result = await build({
+    entryPoints: [entry],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform,
+    metafile: true,
+    logLevel: 'silent',
+    absWorkingDir: resolve('.'),
+  });
+  return Object.keys(result.metafile.inputs);
+}
+
+const forbidden = (inputs: string[]): string[] => inputs.filter((p) => /^(tools|data)\//.test(p));
+
+describe('browser bundle boundary', () => {
+  it('src/main.ts reaches nothing under tools/ or data/', async () => {
+    const inputs = await bundleInputs('src/main.ts');
+    expect(inputs.length).toBeGreaterThan(0);
+    expect(forbidden(inputs)).toEqual([]);
+  });
+
+  it('null control: an entry that imports from tools/ is caught', async () => {
+    const cache = resolve('node_modules/.cache');
+    mkdirSync(cache, { recursive: true });
+    const entry = join(mkdtempSync(join(cache, 'bundle-boundary-')), 'entry.ts');
+    writeFileSync(entry, `import { getGameConfig } from '${resolve('tools/shared/game-config.ts')}';\nconsole.log(getGameConfig);\n`);
+    // Bundled for Node: the point is the path check, and tools/ legitimately uses Node APIs.
+    expect(forbidden(await bundleInputs(entry, 'node')).length).toBeGreaterThan(0);
+  });
+});
