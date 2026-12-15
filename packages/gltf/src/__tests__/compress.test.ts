@@ -17,7 +17,9 @@ import {
 import { FLOAT, UNSIGNED_SHORT, parseGLB, readAccessor, readNodes } from '../reader.js';
 import { readImage } from '../node.js';
 import {
+  DEFAULT_GLB_COMPRESSION,
   alreadyCompressed,
+  assertTextureCodec,
   compressGlb,
   compressGlbDir,
   compressGlbOutputs,
@@ -394,8 +396,15 @@ describe('verifyCompressedGlb', () => {
   });
 
   it('fails quantize output (unsafe for skinned exports)', async () => {
-    const r = await compressGlb(src, { textures: 'keep', geometry: 'quantize', extrasTextureRefs: EXTRAS_REFS });
-    const v = await verifyCompressedGlb(src, r.glb, { extrasTextureRefs: EXTRAS_REFS, validator: false });
+    const r = await compressGlb(src, {
+      textures: 'keep',
+      geometry: 'quantize',
+      extrasTextureRefs: EXTRAS_REFS,
+    });
+    const v = await verifyCompressedGlb(src, r.glb, {
+      extrasTextureRefs: EXTRAS_REFS,
+      validator: false,
+    });
     expect(v.problems.length).toBeGreaterThan(0);
   }, 30_000);
 
@@ -457,6 +466,42 @@ describe('directory pass and final stage', () => {
     } finally {
       if (prev === undefined) delete process.env.SEER_GLB_COMPRESS;
       else process.env.SEER_GLB_COMPRESS = prev;
+    }
+  });
+});
+
+describe('texture codec', () => {
+  it('defaults to webp, the only codec implemented', async () => {
+    expect(DEFAULT_GLB_COMPRESSION.textureCodec).toBe('webp');
+    expect(() => assertTextureCodec(undefined)).not.toThrow();
+    expect(() => assertTextureCodec('webp')).not.toThrow();
+    const r = await compressGlb(src, {
+      ...DEFAULT_GLB_COMPRESSION,
+      extrasTextureRefs: EXTRAS_REFS,
+    });
+    expect(glbJson(r.glb).extensionsUsed).toContain('EXT_texture_webp');
+  });
+
+  it('rejects the reserved ktx2 codec everywhere, naming the README section, before touching files', async () => {
+    const reserved = /'ktx2' is reserved.*Texture codec: WebP or KTX2/;
+    expect(() => assertTextureCodec('ktx2')).toThrow(reserved);
+    expect(() => assertTextureCodec('basis')).toThrow(/unknown textureCodec "basis"/);
+    await expect(
+      compressGlb(src, { ...DEFAULT_GLB_COMPRESSION, textureCodec: 'ktx2' }),
+    ).rejects.toThrow(reserved);
+    const dir = mkdtempSync(join(tmpdir(), 'seer-glb-compress-'));
+    try {
+      writeFileSync(join(dir, 'a.glb'), src);
+      await expect(
+        compressGlbDir(dir, { ...DEFAULT_GLB_COMPRESSION, textureCodec: 'ktx2', log: () => {} }),
+      ).rejects.toThrow(reserved);
+      await expect(
+        compressGlbOutputs([dir], { textureCodec: 'ktx2', log: () => {} }),
+      ).rejects.toThrow(reserved);
+      expect(readdirSync(dir)).toEqual(['a.glb']);
+      expect(isCompressedGlb(new Uint8Array(readFileSync(join(dir, 'a.glb'))))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

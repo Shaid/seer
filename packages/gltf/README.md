@@ -79,6 +79,12 @@ const glb = parseGLB(await readGlbFile('public/assets/mygame/meshes/hero.glb'));
 
 Options worth knowing:
 
+- **`textureCodec`** (`'webp'`, the default, or `'ktx2'`) names the
+  project's texture codec. Only WebP is implemented: `'ktx2'` is reserved and
+  `compressGlb`, `compressGlbDir`, `compressGlbOutputs` and the CLI
+  (`--texture-codec`) reject it before touching a file (`assertTextureCodec`).
+  See "Texture codec: WebP or KTX2" below. The `textures` modes are the WebP
+  settings.
 - **`textures: 'webp'`** encodes lossy (`webpQuality`, default 90) only the
   images used solely as `baseColorTexture`. Normal, occlusion,
   metallic-roughness and emissive maps, extension slots, `extrasTextureRefs`
@@ -117,6 +123,94 @@ Each file the stage writes carries `asset.extras.SEER_glb_compress`
 (`{ textures, geometry }`). That is how `alreadyCompressed` tells an image
 that stayed PNG because WebP was larger from one that was never compressed.
 The decode direction removes it.
+
+## The GLB-everywhere convention
+
+Every seer project ships its 3D models as **single-file GLB** (`.glb`, the
+binary container with the buffer and images embedded), not `.gltf` plus
+`.bin`/`.png` sidecars. Geometry is **lossless meshopt**
+(`EXT_meshopt_compression`, bit-exact after decode). The **texture codec is
+a per-project choice** between WebP and KTX2 (next section); the default,
+and the only one implemented, is lossless WebP.
+
+GLB is the delivery format Khronos recommends for glTF on the web, one
+request per model and nothing to resolve relative to it. On the web meshopt
+is generally preferred over Draco: it decodes faster, its decoder is small
+(three ships it with no worker), it covers animation and morph data as well
+as meshes, and the lossless mode used here changes no values.
+
+### Adopting compression in a project
+
+1. **Dependencies.** Link `@seer-project/gltf` (`"file:../seer/packages/gltf"`
+   like the other seer packages) and add the optional peers as dev
+   dependencies: `npm install -D @gltf-transform/core @gltf-transform/extensions meshoptimizer sharp`.
+   `gltf-validator` is optional (the validator layer of verification).
+2. **Final stage.** After the pipeline (and after every standalone exporter
+   that writes GLBs into `public/assets`), call
+   `await compressGlbOutputs([...dirs it wrote])`. A Python or other non-Node
+   exporter runs the `seer-compress-glbs <dir>...` bin after it instead.
+   Each file is verified value for value before it replaces the original;
+   reruns skip files already done.
+3. **Opt-out.** `--no-compress-glb` on the command line or
+   `SEER_GLB_COMPRESS=0` makes the stage a no-op (`glbCompressionDisabled`).
+   Use it to debug a raw export or to produce fixtures.
+4. **Node readers decode first.** Any Node tool or test that reads a
+   published GLB's geometry or images uses `readGlbFile(path)` (or
+   `decompressGlb(bytes)`) before `parseGLB` and friends. A tool that reads
+   only the JSON chunk (node names, extras, counts) needs no change, but must
+   not read accessor data through it.
+5. **Importers and golden tests never take compressed input.** `parseGLB`
+   rejects it on purpose. Fixtures for importers and goldens are written with
+   the opt-out, or decoded with `decompressGlb` before comparison.
+6. **The viewer** loads through `@seer-project/engine-3d`'s loaders (or a
+   `GLTFLoader` passed through `withGltfDecoders`), which register the
+   meshopt decoder; WebP needs nothing.
+7. **Compress the existing tree once** with `seer-compress-glbs` (or
+   `compressGlbDir`) and check a sample renders identically before and after.
+
+## Texture codec: WebP or KTX2
+
+The texture codec is chosen per project (`textureCodec`). **WebP is the
+default and the only codec implemented; `'ktx2'` is reserved and rejected**
+until someone implements it as described below.
+
+| | Lossless WebP (`EXT_texture_webp`) | KTX2 (`KHR_texture_basisu` and friends) |
+| --- | --- | --- |
+| Pixels | Exact (the decoded image equals the source PNG). | Exact only for BCn pass-through; Basis is always lossy. |
+| Download | Small (typically well under the PNG). | Comparable or larger for UASTC; ETC1S smaller but lower quality. |
+| GPU memory | Full RGBA8 after decode (4 bytes a pixel). | Stays block-compressed on the GPU: 4-8x less VRAM, faster upload. |
+| Where it works | Everywhere: native browser decode, nothing to register. | Needs a transcoder or GPU format support (below). |
+| CPU pixel reads | Fine: the texture's image is an ordinary bitmap. | Broken: there is no bitmap to `getImageData` from. |
+
+**KTX2 has two routes:**
+
+1. **Pass the game's own BCn blocks through** in a KTX2 container. No
+   re-encode, so it is bit-exact to the game, and the cheapest load. But BCn
+   (DXT/BC1-7) is a desktop GPU format: phones and most mobile GPUs don't
+   sample it and would need a JavaScript decode fallback. ASTC sources (for
+   example Switch 2 titles) can't pass through to desktop GPUs the same way.
+2. **Basis Universal (UASTC or ETC1S)**: one file that three's `KTX2Loader`
+   and the Basis transcoder turn into whatever the GPU supports at load time.
+   Universal, but always lossy: game textures are already block-compressed,
+   so this is a second generation of loss. Encoding needs KTX-Software
+   (`toktx`/`ktx`) on the export machine.
+
+**Data maps stay lossless WebP whichever codec a project picks.** Toon
+ramps, LUTs, recolour masks and any texture the viewer reads on the CPU
+(canvas `getImageData` on a texture's image) break under KTX2, because the
+image is never a bitmap. A KTX2 implementation should encode colour maps
+only and leave those as WebP (the `imageSlots`/`extrasTextureRefs`
+classification already separates them for lossy WebP).
+
+**On the viewer side** KTX2 needs a `KTX2Loader` registered on the
+`GLTFLoader` with the Basis transcoder path, and `detectSupport(renderer)`
+called with the live renderer, so `@seer-project/engine-3d`'s
+`createGltfLoader` would need a renderer to set it up.
+
+For reference: KTX2 with Basis Universal is the usual industry
+recommendation for GPU textures in glTF; seer defaults to lossless WebP
+because exact pixels and CPU reads matter more to reverse-engineering
+viewers than VRAM.
 
 ## What's deliberately not here
 

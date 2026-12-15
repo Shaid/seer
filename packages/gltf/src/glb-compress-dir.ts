@@ -30,6 +30,7 @@ import { join } from 'node:path';
 import {
   DEFAULT_GLB_COMPRESSION,
   GLB_COMPRESS_STAMP,
+  assertTextureCodec,
   compressGlb,
   glbJson,
   isExternalImage,
@@ -138,6 +139,7 @@ export async function compressGlbDir(
   dir: string,
   opts: CompressDirOptions = { ...DEFAULT_GLB_COMPRESSION },
 ): Promise<CompressDirResult> {
+  assertTextureCodec(opts.textureCodec);
   const log = opts.log ?? ((l: string) => console.log(l));
   const files = listGlbs(dir);
   // Per process: two runs over the same tree must not share temp names.
@@ -238,6 +240,7 @@ export async function compressGlbOutputs(
   dirs: readonly string[],
   opts: Partial<CompressDirOptions> = {},
 ): Promise<CompressDirResult[]> {
+  assertTextureCodec(opts.textureCodec);
   const log = opts.log ?? ((l: string) => console.log(l));
   if (glbCompressionDisabled()) {
     log('GLB compression skipped (--no-compress-glb / SEER_GLB_COMPRESS=0)');

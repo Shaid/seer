@@ -48,6 +48,19 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
   golden tests fail loudly instead of reading zeros.
 - `@seer-project/engine-3d`: `createGltfLoader(manager?)` (a `GLTFLoader`
   with three's `MeshoptDecoder` registered) and `withGltfDecoders(loader)`.
+- `@seer-project/gltf/compress`: an explicit texture codec option,
+  `textureCodec: 'webp' | 'ktx2'` (default `'webp'`, also in
+  `DEFAULT_GLB_COMPRESSION`, CLI `--texture-codec`). The codec is a
+  per-project choice; `'ktx2'` is reserved and rejected by
+  `assertTextureCodec` (called by `compressGlb`, `compressGlbDir`,
+  `compressGlbOutputs` and the bin before any file is touched) with an error
+  naming the README section. New README sections: "The GLB-everywhere
+  convention" (single-file GLB, lossless meshopt, how a project adopts the
+  stage, Node readers decode with `readGlbFile`, importers and goldens never
+  take compressed input) and "Texture codec: WebP or KTX2" (lossless WebP vs
+  KTX2 BCn pass-through vs Basis Universal: pixels, VRAM, platform reach,
+  CPU pixel reads, what engine-3d would need). engine-3d's README points at
+  both, and its `toModel3D` row is back inside its table.
 
 - `@seer-project/playstation` — two PSX codecs that were duplicated across
   the `siren` (FF7/8/9) and `parasite` (Parasite Eve, The 3rd Birthday)

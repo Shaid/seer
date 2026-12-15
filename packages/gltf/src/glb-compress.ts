@@ -57,8 +57,41 @@ export type GlbTextureMode = 'keep' | 'webp-lossless' | 'webp' | 'png';
  * file header.
  */
 export type GlbGeometryMode = 'off' | 'lossless' | 'quantize' | 'decode';
+/**
+ * The texture codec a project ships: a per-project choice (see the README
+ * section "Texture codec: WebP or KTX2"). `webp` (the default) is what
+ * `textures` modes encode with. `ktx2` is reserved: no KTX2 encoder is
+ * implemented yet, and asking for it throws rather than half-working.
+ */
+export type GlbTextureCodec = 'webp' | 'ktx2';
+
+/** The README section a `textureCodec: 'ktx2'` rejection points at. */
+export const TEXTURE_CODEC_README =
+  "packages/gltf/README.md, section 'Texture codec: WebP or KTX2'";
+
+/**
+ * Throws unless `codec` is an implemented texture codec (`undefined` means
+ * the default, `webp`). Called by `compressGlb`, `compressGlbDir` and
+ * `compressGlbOutputs` before any file is touched.
+ */
+export function assertTextureCodec(codec: unknown): asserts codec is 'webp' | undefined {
+  if (codec === undefined || codec === 'webp') return;
+  if (codec === 'ktx2')
+    throw new Error(
+      `GLB compression: textureCodec 'ktx2' is reserved and not implemented yet; ship 'webp' ` +
+        `(the default) for now. The trade-offs and what KTX2 would need are in ${TEXTURE_CODEC_README}.`,
+    );
+  throw new Error(
+    `GLB compression: unknown textureCodec ${JSON.stringify(codec)} (expected 'webp' or 'ktx2'; see ${TEXTURE_CODEC_README})`,
+  );
+}
 
 export interface GlbCompressOptions {
+  /**
+   * Texture codec, default `webp` (the only one implemented; `ktx2` is
+   * reserved and throws). `textures` picks the WebP mode.
+   */
+  textureCodec?: GlbTextureCodec;
   textures: GlbTextureMode;
   geometry: GlbGeometryMode;
   /** WebP quality for lossy base-colour images (`textures: 'webp'`), default 90. */
@@ -90,6 +123,7 @@ export interface GlbCompressOptions {
 
 /** The default final stage: lossless meshopt geometry, pixel-exact WebP textures. */
 export const DEFAULT_GLB_COMPRESSION: Readonly<GlbCompressOptions> = Object.freeze({
+  textureCodec: 'webp',
   textures: 'webp-lossless',
   geometry: 'lossless',
 });
@@ -392,6 +426,7 @@ export async function compressGlb(
   input: Uint8Array,
   opts: GlbCompressOptions = DEFAULT_GLB_COMPRESSION,
 ): Promise<GlbCompressResult> {
+  assertTextureCodec(opts.textureCodec);
   const io = await getIO();
   const srcJson = glbJson(input);
   const refs = opts.extrasTextureRefs ?? [];

@@ -439,6 +439,7 @@ actually extends.
 | `loadGltfModel(url, loader?)` | Loads a glTF document and converts it to a `Model3D`. Without a `loader` it uses `createGltfLoader()`; an injected loader is used as is, except that it gets the meshopt decoder if it has none. |
 | `createGltfLoader(manager?)` | A `GLTFLoader` with three's `MeshoptDecoder` registered, so it reads compressed GLBs (below) as well as plain ones. Build your own loaders with this (or pass yours through `withGltfDecoders`) wherever you attach plugins. |
 | `withGltfDecoders(loader)` | Registers three's `MeshoptDecoder` on `loader` unless it already has a decoder; returns `loader`. |
+| `toModel3D(gltf)` | Converts an already-loaded glTF document (`{scene, animations}`) to a `Model3D`, capturing each mesh's original material and whether any mesh carries a real texture map. |
 
 **Compressed GLBs.** Seer exporters write GLBs with `EXT_meshopt_compression`
 geometry and `EXT_texture_webp` textures (`@seer-project/gltf/compress`).
@@ -449,7 +450,25 @@ native WebP decoder (every current browser; nothing to register). A project
 that constructs its own `GLTFLoader` anywhere else must call
 `setMeshoptDecoder` itself, or the load fails with "setMeshoptDecoder must be
 called before loading compressed files".
-| `toModel3D(gltf)` | Converts an already-loaded glTF document (`{scene, animations}`) to a `Model3D`, capturing each mesh's original material and whether any mesh carries a real texture map. |
+
+**GLB everywhere.** Seer projects ship single-file GLB (not `.gltf` with
+sidecars), lossless meshopt geometry, and a per-project texture codec that
+defaults to lossless WebP. How a project adopts the exporter stage (deps,
+`compressGlbOutputs`, the `--no-compress-glb` / `SEER_GLB_COMPRESS=0`
+opt-out, `readGlbFile` for Node readers, uncompressed input only for
+importers and goldens) is in `@seer-project/gltf`'s README, "The
+GLB-everywhere convention".
+
+**Texture codec: WebP or KTX2.** Only WebP is implemented, and these loaders
+need nothing extra for it. WebP textures decode to full RGBA in GPU memory
+but stay ordinary bitmaps, so CPU pixel reads (canvas `getImageData` on a
+texture's image, which toon-ramp, LUT and recolour code does) keep working.
+If a project later picks KTX2, the loaders would need three's `KTX2Loader`
+registered on the `GLTFLoader` (transcoder path plus
+`detectSupport(renderer)`, so `createGltfLoader` would have to be given the
+renderer), data maps would have to stay WebP, and BCn pass-through would
+need a fallback on GPUs without BCn (phones). The trade-offs are in
+`@seer-project/gltf`'s README, "Texture codec: WebP or KTX2".
 
 ### `stats.ts`
 
