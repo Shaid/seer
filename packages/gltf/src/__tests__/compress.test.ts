@@ -1,0 +1,462 @@
+import { describe, it, expect, beforeAll } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PNG } from 'pngjs';
+import {
+  ARRAY_BUFFER,
+  ELEMENT_ARRAY_BUFFER,
+  addAnimationChannel,
+  addEmbeddedTexture,
+  assembleGLB,
+  newAnimation,
+  newBuilder,
+  pushAccessor,
+  pushView,
+} from '../builder.js';
+import { FLOAT, UNSIGNED_SHORT, parseGLB, readAccessor, readNodes } from '../reader.js';
+import { readImage } from '../node.js';
+import {
+  alreadyCompressed,
+  compressGlb,
+  compressGlbDir,
+  compressGlbOutputs,
+  decompressGlb,
+  glbCompressionDisabled,
+  glbJson,
+  glbSummary,
+  isCompressedGlb,
+  readGlbFile,
+  replaceGlbJson,
+  sameTriangles,
+  verifyCompressedGlb,
+} from '../compress.js';
+
+const EXTRAS_REFS = [['SEER_test', 'dataMap']] as const;
+
+function noisePng(size: number, seed: number): Uint8Array {
+  const png = new PNG({ width: size, height: size });
+  let s = seed;
+  for (let i = 0; i < png.data.length; i++) {
+    s = (s * 1103515245 + 12345) >>> 0;
+    png.data[i] = s >>> 24;
+  }
+  // Some fully transparent pixels with non-zero RGB: `exact` must keep them.
+  for (let p = 0; p < 16; p++) png.data[p * 4 + 3] = 0;
+  return new Uint8Array(PNG.sync.write(png));
+}
+
+/** A smooth (compressible) image, so WebP is smaller than PNG and the image really is converted. */
+function gradientPng(size: number): Uint8Array {
+  const png = new PNG({ width: size, height: size });
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const o = (y * size + x) * 4;
+      png.data[o] = x * 4;
+      png.data[o + 1] = y * 4;
+      png.data[o + 2] = (x + y) * 2;
+      png.data[o + 3] = x < 4 ? 0 : 255;
+    }
+  }
+  return new Uint8Array(PNG.sync.write(png));
+}
+
+/**
+ * A small skinned, animated, textured GLB with the values glTF-Transform's
+ * writer rounds away: near-identity bone rotations and scales, a
+ * near-default base colour and emissive factor.
+ */
+function skinnedGlb(): Uint8Array {
+  const b = newBuilder([{ name: 'body' }]);
+  const N = 8; // 8x8 vertex grid
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const uv: number[] = [];
+  const joints: number[] = [];
+  const weights: number[] = [];
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      pos.push(x * 0.1 + 1e-7 * y, y * 0.25, Math.sin(x + y) * 0.01);
+      nrm.push(0, 0, 1);
+      uv.push(x / (N - 1), y / (N - 1));
+      const j = y < N / 2 ? 1 : 2;
+      joints.push(j, 0, 0, 0);
+      const w = 0.25 + (x % 3) * 0.125;
+      weights.push(1 - w, w, 0, 0);
+    }
+  }
+  const idx: number[] = [];
+  for (let y = 0; y < N - 1; y++) {
+    for (let x = 0; x < N - 1; x++) {
+      const i = y * N + x;
+      idx.push(i, i + 1, i + N, i + 1, i + N + 1, i + N);
+    }
+  }
+  const count = N * N;
+  const P = pushAccessor(
+    b,
+    pushView(b, new Float32Array(pos), ARRAY_BUFFER),
+    'VEC3',
+    FLOAT,
+    count,
+    {
+      min: [0, 0, -0.01],
+      max: [0.7 + 7e-7, 1.75, 0.01],
+    },
+  );
+  const Nm = pushAccessor(
+    b,
+    pushView(b, new Float32Array(nrm), ARRAY_BUFFER),
+    'VEC3',
+    FLOAT,
+    count,
+  );
+  const T = pushAccessor(b, pushView(b, new Float32Array(uv), ARRAY_BUFFER), 'VEC2', FLOAT, count);
+  const J = pushAccessor(
+    b,
+    pushView(b, new Uint16Array(joints), ARRAY_BUFFER),
+    'VEC4',
+    UNSIGNED_SHORT,
+    count,
+  );
+  const W = pushAccessor(
+    b,
+    pushView(b, new Float32Array(weights), ARRAY_BUFFER),
+    'VEC4',
+    FLOAT,
+    count,
+  );
+  const I = pushAccessor(
+    b,
+    pushView(b, new Uint16Array(idx), ELEMENT_ARRAY_BUFFER),
+    'SCALAR',
+    UNSIGNED_SHORT,
+    idx.length,
+  );
+
+  const base = addEmbeddedTexture(b, { name: 'base', png: gradientPng(64) });
+  const normal = addEmbeddedTexture(b, { name: 'normal', png: noisePng(16, 7) });
+  const data = addEmbeddedTexture(b, { name: 'data', png: gradientPng(32) });
+  b.json.materials = [
+    {
+      name: 'body',
+      pbrMetallicRoughness: {
+        baseColorTexture: { index: base },
+        metallicFactor: 0,
+        roughnessFactor: 0.75,
+      },
+      normalTexture: { index: normal },
+      extras: { SEER_test: { dataMap: data, note: 'kept' } },
+    },
+  ];
+  const mat = b.json.materials[0] as Record<string, unknown>;
+  (mat.pbrMetallicRoughness as Record<string, unknown>).baseColorFactor = [1, 1, 1, 0.9999999];
+  mat.emissiveFactor = [1e-7, 0, 0];
+
+  b.json.meshes.push({
+    name: 'body',
+    primitives: [
+      {
+        attributes: { POSITION: P, NORMAL: Nm, TEXCOORD_0: T, JOINTS_0: J, WEIGHTS_0: W },
+        indices: I,
+        material: 0,
+      },
+    ],
+  });
+  // Nodes: 0 mesh, 1 root bone, 2 child bone (near-default TRS, as real bind poses carry).
+  b.json.nodes.push({ name: 'mesh', mesh: 0, skin: 0 });
+  b.json.nodes.push({
+    name: 'root',
+    children: [2],
+    translation: [0, -1.2e-6, 0],
+    rotation: [6e-7, 0, 0, 1],
+    scale: [1.0000019, 1, 1],
+  });
+  b.json.nodes.push({ name: 'spine', translation: [0, 1, 0], rotation: [0, 0, 1e-7, 1] });
+  b.json.scenes[0].nodes.push(0, 1);
+  b.json.scenes[0].extras = { springBones: [1, 2] };
+  const ibm = new Float32Array(32);
+  ibm.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1.2e-6, 0, 1], 0);
+  ibm.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1], 16);
+  const IBM = pushAccessor(b, pushView(b, ibm, 0), 'MAT4', FLOAT, 2);
+  b.json.skins = [{ joints: [1, 2], inverseBindMatrices: IBM }];
+  const anim = newAnimation(b, 'wave');
+  const times = new Float32Array([0, 1 / 30, 2 / 30, 0.1]);
+  const rot = new Float32Array([
+    0, 0, 0, 1, 0, 0, 1e-7, 1, 0, 0, 0.2588190451, 0.9659258263, 0, 0, 0.5, 0.8660254038,
+  ]);
+  addAnimationChannel(b, anim, 2, 'rotation', times, rot);
+  addAnimationChannel(
+    b,
+    anim,
+    1,
+    'translation',
+    times.slice(0, 2),
+    new Float32Array([0, 0, 0, 0, 1e-8, 0]),
+    'STEP',
+  );
+  return new Uint8Array(assembleGLB(b));
+}
+
+let src: Uint8Array;
+let compressed: Uint8Array;
+
+beforeAll(async () => {
+  src = skinnedGlb();
+  compressed = (
+    await compressGlb(src, {
+      textures: 'webp-lossless',
+      geometry: 'lossless',
+      extrasTextureRefs: EXTRAS_REFS,
+    })
+  ).glb;
+}, 30_000);
+
+describe('compressGlb (lossless default)', () => {
+  it('writes meshopt geometry and WebP images, both required', () => {
+    const j = glbJson(compressed);
+    expect(j.extensionsRequired).toEqual(
+      expect.arrayContaining(['EXT_meshopt_compression', 'EXT_texture_webp']),
+    );
+    expect(j.images.some((i: { mimeType?: string }) => i.mimeType === 'image/webp')).toBe(true);
+    expect(isCompressedGlb(compressed)).toBe(true);
+    expect(isCompressedGlb(src)).toBe(false);
+    expect(compressed.byteLength).toBeLessThan(src.byteLength);
+  });
+
+  it('parseGLB still refuses the compressed file', () => {
+    expect(() => parseGLB(compressed)).toThrow(
+      /unsupported extension\(s\): .*EXT_meshopt_compression/,
+    );
+  });
+
+  it('keeps node transforms and colour factors exactly (no near-default rounding)', () => {
+    const j = glbJson(compressed);
+    expect(j.nodes[1].rotation).toEqual([6e-7, 0, 0, 1]);
+    expect(j.nodes[1].scale).toEqual([1.0000019, 1, 1]);
+    expect(j.nodes[1].translation).toEqual([0, -1.2e-6, 0]);
+    expect(j.nodes[2].rotation).toEqual([0, 0, 1e-7, 1]);
+    expect(j.materials[0].pbrMetallicRoughness.baseColorFactor).toEqual([1, 1, 1, 0.9999999]);
+    expect(j.materials[0].emissiveFactor).toEqual([1e-7, 0, 0]);
+    expect(glbSummary(compressed, EXTRAS_REFS)).toEqual(glbSummary(src, EXTRAS_REFS));
+  });
+
+  it('remaps an extras texture reference to the same image', () => {
+    const s = glbJson(src);
+    const c = glbJson(compressed);
+    const t = c.materials[0].extras.SEER_test.dataMap;
+    const tex = c.textures[t];
+    const image = tex.source ?? tex.extensions.EXT_texture_webp.source;
+    expect(c.images[image].name).toBe(
+      s.images[s.textures[s.materials[0].extras.SEER_test.dataMap].source].name,
+    );
+    expect(c.materials[0].extras.SEER_test.note).toBe('kept');
+  });
+
+  it('passes verifyCompressedGlb, validator included', async () => {
+    const r = await verifyCompressedGlb(src, compressed, {
+      textures: 'webp-lossless',
+      extrasTextureRefs: EXTRAS_REFS,
+      validator: true,
+    });
+    expect(r.problems).toEqual([]);
+    expect(r.validated).toBe(true);
+  }, 30_000);
+});
+
+describe('decompressGlb round trip', () => {
+  let plain: ReturnType<typeof parseGLB>;
+  let orig: ReturnType<typeof parseGLB>;
+  beforeAll(async () => {
+    orig = parseGLB(src);
+    plain = parseGLB(await decompressGlb(compressed, { extrasTextureRefs: EXTRAS_REFS }));
+  });
+
+  it('gives a plain GLB the reader accepts', () => {
+    expect(plain.json.extensionsRequired ?? []).toEqual([]);
+  });
+
+  it('decodes every vertex attribute bit-identically', () => {
+    const sp = orig.json.meshes[0].primitives[0];
+    const dp = plain.json.meshes[0].primitives[0];
+    for (const k of Object.keys(sp.attributes)) {
+      const a = readAccessor(orig, sp.attributes[k]!);
+      const b = readAccessor(plain, dp.attributes[k]!);
+      expect(plain.json.accessors[dp.attributes[k]!].componentType).toBe(
+        orig.json.accessors[sp.attributes[k]!].componentType,
+      );
+      expect(Array.from(b.values), k).toEqual(Array.from(a.values));
+    }
+  });
+
+  it('keeps the triangles (corners may rotate, winding may not)', () => {
+    const a = readAccessor(orig, orig.json.meshes[0].primitives[0].indices!).values;
+    const b = readAccessor(plain, plain.json.meshes[0].primitives[0].indices!).values;
+    expect(sameTriangles(a, b)).toBe(true);
+  });
+
+  it('decodes inverse bind matrices and animation samples identically', () => {
+    const ibmA = readAccessor(orig, orig.json.skins![0].inverseBindMatrices!).values;
+    const ibmB = readAccessor(plain, plain.json.skins![0].inverseBindMatrices!).values;
+    expect(Array.from(ibmB)).toEqual(Array.from(ibmA));
+    orig.json.animations![0].samplers.forEach((s, i) => {
+      const d = plain.json.animations![0].samplers[i];
+      expect(Array.from(readAccessor(plain, d.input).values)).toEqual(
+        Array.from(readAccessor(orig, s.input).values),
+      );
+      expect(Array.from(readAccessor(plain, d.output).values)).toEqual(
+        Array.from(readAccessor(orig, s.output).values),
+      );
+      expect(d.interpolation ?? 'LINEAR').toBe(s.interpolation ?? 'LINEAR');
+    });
+    expect(plain.json.skins![0].joints).toEqual(orig.json.skins![0].joints);
+  });
+
+  it('keeps node TRS exactly', () => {
+    expect(readNodes(plain)).toEqual(readNodes(orig));
+  });
+
+  it('decodes images back to PNG, pixel-identical', () => {
+    for (let i = 0; i < orig.json.images!.length; i++) {
+      expect(plain.json.images![i].mimeType).toBe('image/png');
+      const a = readImage(orig, i);
+      const b = readImage(plain, i);
+      expect([b.width, b.height]).toEqual([a.width, a.height]);
+      expect(Buffer.from(b.rgba).equals(Buffer.from(a.rgba)), `image ${i}`).toBe(true);
+    }
+  });
+
+  it('returns uncompressed and non-GLB input unchanged', async () => {
+    expect(await decompressGlb(src)).toBe(src);
+    const junk = new Uint8Array([1, 2, 3]);
+    expect(await decompressGlb(junk)).toBe(junk);
+  });
+});
+
+describe('external images', () => {
+  it('are never read: they stay external, optionally re-pointed through imageUri', async () => {
+    const j = glbJson(src);
+    j.images.push({ uri: '../textures/skin.png' });
+    j.textures.push({ source: j.images.length - 1 });
+    j.materials[0].occlusionTexture = { index: j.textures.length - 1 };
+    const withExternal = replaceGlbJson(src, j);
+    const r = await compressGlb(withExternal, {
+      textures: 'webp-lossless',
+      geometry: 'lossless',
+      extrasTextureRefs: EXTRAS_REFS,
+      imageUri: (uri) => ({ uri: uri.replace(/\.png$/, '.webp'), mimeType: 'image/webp' }),
+    });
+    expect(r.imagesRewritten).toBe(1);
+    const out = glbJson(r.glb);
+    expect(out.images[out.images.length - 1]).toEqual({ uri: '../textures/skin.webp' });
+    const v = await verifyCompressedGlb(withExternal, r.glb, {
+      extrasTextureRefs: EXTRAS_REFS,
+      validator: false,
+    });
+    expect(v.problems).toEqual([]);
+  }, 30_000);
+});
+
+describe('lossy base colour option', () => {
+  it('touches only base-colour images; data maps stay pixel-exact', async () => {
+    const r = await compressGlb(src, {
+      textures: 'webp',
+      geometry: 'lossless',
+      webpQuality: 50,
+      extrasTextureRefs: EXTRAS_REFS,
+    });
+    const v = await verifyCompressedGlb(src, r.glb, {
+      textures: 'webp',
+      extrasTextureRefs: EXTRAS_REFS,
+      validator: false,
+    });
+    expect(v.problems).toEqual([]);
+    // A strict (lossless) check of the same output must flag only the base colour image.
+    const strict = await verifyCompressedGlb(src, r.glb, {
+      textures: 'webp-lossless',
+      extrasTextureRefs: EXTRAS_REFS,
+      validator: false,
+    });
+    expect(strict.problems).toEqual(['image 0: pixels differ']);
+  }, 30_000);
+});
+
+describe('verifyCompressedGlb', () => {
+  it('catches a transform rounded to its default', async () => {
+    const j = glbJson(compressed);
+    j.nodes[1].rotation = [0, 0, 0, 1];
+    const bad = replaceGlbJson(compressed, j);
+    const r = await verifyCompressedGlb(src, bad, {
+      extrasTextureRefs: EXTRAS_REFS,
+      validator: false,
+    });
+    expect(r.problems.some((p) => p.includes('glbSummary'))).toBe(true);
+  });
+
+  it('fails quantize output (unsafe for skinned exports)', async () => {
+    const r = await compressGlb(src, { textures: 'keep', geometry: 'quantize', extrasTextureRefs: EXTRAS_REFS });
+    const v = await verifyCompressedGlb(src, r.glb, { extrasTextureRefs: EXTRAS_REFS, validator: false });
+    expect(v.problems.length).toBeGreaterThan(0);
+  }, 30_000);
+
+  it('sameTriangles allows rotation and rejects a flipped winding', () => {
+    expect(sameTriangles([0, 1, 2], [1, 2, 0])).toBe(true);
+    expect(sameTriangles([0, 1, 2], [2, 0, 1])).toBe(true);
+    expect(sameTriangles([0, 1, 2], [0, 2, 1])).toBe(false);
+  });
+});
+
+describe('directory pass and final stage', () => {
+  it('compresses in place, verifies, and skips on rerun', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'seer-glb-compress-'));
+    try {
+      mkdirSync(join(dir, 'sub'));
+      writeFileSync(join(dir, 'a.glb'), src);
+      writeFileSync(join(dir, 'sub', 'b.glb'), src);
+      const log: string[] = [];
+      const r = await compressGlbDir(dir, {
+        textures: 'webp-lossless',
+        geometry: 'lossless',
+        extrasTextureRefs: EXTRAS_REFS,
+        validator: false,
+        log: (l) => log.push(l),
+      });
+      expect(r).toMatchObject({ files: 2, compressed: 2, skipped: 0, failed: [] });
+      const a = new Uint8Array(readFileSync(join(dir, 'a.glb')));
+      expect(alreadyCompressed(a, { textures: 'webp-lossless', geometry: 'lossless' })).toBe(true);
+      expect(readdirSync(dir).filter((n) => n.startsWith('.'))).toEqual([]);
+      const decoded = await readGlbFile(join(dir, 'a.glb'), { extrasTextureRefs: EXTRAS_REFS });
+      expect(() => parseGLB(decoded)).not.toThrow();
+      const again = await compressGlbDir(dir, {
+        textures: 'webp-lossless',
+        geometry: 'lossless',
+        validator: false,
+        log: () => {},
+      });
+      expect(again).toMatchObject({ compressed: 0, skipped: 2 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('honours the opt-out', async () => {
+    expect(glbCompressionDisabled(['node', 'x', '--no-compress-glb'], {})).toBe(true);
+    expect(glbCompressionDisabled(['node', 'x'], { SEER_GLB_COMPRESS: '0' })).toBe(true);
+    expect(glbCompressionDisabled(['node', 'x'], {})).toBe(false);
+    const prev = process.env.SEER_GLB_COMPRESS;
+    process.env.SEER_GLB_COMPRESS = '0';
+    try {
+      const dir = mkdtempSync(join(tmpdir(), 'seer-glb-compress-'));
+      try {
+        writeFileSync(join(dir, 'a.glb'), src);
+        expect(await compressGlbOutputs([dir], { log: () => {} })).toEqual([]);
+        expect(isCompressedGlb(new Uint8Array(readFileSync(join(dir, 'a.glb'))))).toBe(false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    } finally {
+      if (prev === undefined) delete process.env.SEER_GLB_COMPRESS;
+      else process.env.SEER_GLB_COMPRESS = prev;
+    }
+  });
+});

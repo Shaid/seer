@@ -113,7 +113,7 @@ export type {
 export { loadPlacedScene } from './placed-scene.js';
 export type { Placement, PlacedSceneResult, LoadPlacedSceneOptions } from './placed-scene.js';
 
-export { loadGltfModel, toModel3D } from './gltf.js';
+export { loadGltfModel, toModel3D, createGltfLoader, withGltfDecoders } from './gltf.js';
 
 export { meshStats } from './stats.js';
 export type { MeshStats } from './stats.js';

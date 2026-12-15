@@ -13,6 +13,42 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- `@seer-project/gltf/compress` (new subpath, Node-only): GLB compression
+  for exporters and the decode path back for Node tools. Seer 3D projects
+  write every GLB with `EXT_meshopt_compression` geometry and
+  `EXT_texture_webp` textures; this is the shared stage. It was generalised
+  from chimera's `tools/shared/glb-compress.ts`, `compress-glbs.ts` and
+  `glb-output.ts`. Its dependencies are optional peers
+  (`@gltf-transform/core`, `@gltf-transform/extensions`, `meshoptimizer`,
+  `sharp`; `@gltf-transform/functions` for `reorder`/`quantize`,
+  `gltf-validator` for the validator layer), so the browser barrel and
+  projects that never compress are unaffected.
+  - `compressGlb` defaults to lossless meshopt (no `quantize`, no `reorder`)
+    and pixel-exact WebP. The `textures: 'webp'` option encodes lossy only
+    the images used solely as base colour. `geometry: 'quantize'` is
+    documented as unsafe for skinned exports (it rewrites skins), and
+    verification fails it.
+  - Exact-value restore: glTF-Transform's writer drops node TRS and
+    material `baseColorFactor`/`emissiveFactor` values within 1e-5 of the
+    default, so they are copied back from the source by index.
+  - `extrasTextureRefs` remaps texture indices kept in material `extras`
+    (chimera's `ccrMap`) through glTF-Transform's texture rebuild.
+  - `decompressGlb` / `readGlbFile` return a plain GLB (meshopt decoded,
+    embedded WebP back to PNG) for `parseGLB` and the rest of the reader.
+  - `verifyCompressedGlb` checks an exact summary, then every attribute,
+    morph target, inverse bind matrix and animation sample, triangles
+    (corner rotation allowed, winding not) and image pixels, then
+    `gltf-validator` when installed.
+  - `compressGlbDir` (in place, verified, resumable),
+    `compressGlbOutputs` (exporter final stage), `glbCompressionDisabled`
+    (`--no-compress-glb` / `SEER_GLB_COMPRESS=0`) and a
+    `seer-compress-glbs` bin.
+
+  `parseGLB` still refuses compressed input on purpose, so importers and
+  golden tests fail loudly instead of reading zeros.
+- `@seer-project/engine-3d`: `createGltfLoader(manager?)` (a `GLTFLoader`
+  with three's `MeshoptDecoder` registered) and `withGltfDecoders(loader)`.
+
 - `@seer-project/playstation` — two PSX codecs that were duplicated across
   the `siren` (FF7/8/9) and `parasite` (Parasite Eve, The 3rd Birthday)
   projects. All new exports; nothing existing changed.
@@ -98,6 +134,11 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- `@seer-project/engine-3d` — `loadGltfModel` and `loadPlacedScene` read
+  compressed GLBs. Their default loader is now `createGltfLoader()` rather
+  than a bare `GLTFLoader`, and a loader passed in gets the meshopt decoder
+  when it has none (one it already has is kept). WebP textures needed no
+  change: `GLTFLoader` handles `EXT_texture_webp` itself.
 - `create-seer-app` — the scaffolded Stage 1 exporter writes to
   `build/cache/<game>/extracted/` instead of `data/extracted/<game>/`, and the
   scaffolded `.gitignore` ignores `/build/`. `data/` holds only user-supplied

@@ -1,7 +1,7 @@
 {
   "name": "@seer-project/gltf",
   "version": "0.1.0",
-  "description": "A byte-level glTF 2.0 / GLB read+write pipeline for extraction tools: builder helpers (buffer/accessor bookkeeping, skeleton matrix math, GLB packing), a reader (accessors, nodes, skins, primitives, embedded PNGs), and a geometry-only weapon-shape mesh classifier",
+  "description": "A byte-level glTF 2.0 / GLB read+write pipeline for extraction tools: builder helpers (buffer/accessor bookkeeping, skeleton matrix math, GLB packing), a reader (accessors, nodes, skins, primitives, embedded PNGs), GLB compression (meshopt + WebP) with a Node decode path, and a geometry-only weapon-shape mesh classifier",
   "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",
@@ -26,11 +26,16 @@
     "./node": {
       "types": "./dist/node.d.ts",
       "import": "./dist/node.js"
+    },
+    "./compress": {
+      "types": "./dist/compress.d.ts",
+      "import": "./dist/compress.js"
     }
   },
   "files": [
     "dist",
     "src",
+    "bin",
     "!src/**/__tests__",
     "README.md",
     "LICENSE"
@@ -38,19 +43,56 @@
   "publishConfig": {
     "access": "public"
   },
+  "bin": {
+    "seer-compress-glbs": "./bin/seer-compress-glbs.mjs"
+  },
   "scripts": {
     "build": "tsc -b tsconfig.build.json",
     "prepack": "npm run build",
     "prepublishOnly": "npm run lint && npm test",
     "pretest": "npm run build",
     "test": "vitest run",
-    "lint": "eslint src/"
+    "lint": "eslint src/ bin/"
   },
   "dependencies": {
     "pngjs": "^7.0.0"
   },
+  "peerDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "gltf-validator": "^2.0.0-dev.3.10",
+    "meshoptimizer": "^1.1.1",
+    "sharp": "^0.35.3"
+  },
+  "peerDependenciesMeta": {
+    "@gltf-transform/core": {
+      "optional": true
+    },
+    "@gltf-transform/extensions": {
+      "optional": true
+    },
+    "@gltf-transform/functions": {
+      "optional": true
+    },
+    "gltf-validator": {
+      "optional": true
+    },
+    "meshoptimizer": {
+      "optional": true
+    },
+    "sharp": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@types/pngjs": "^6.0.5",
+    "gltf-validator": "^2.0.0-dev.3.10",
+    "meshoptimizer": "^1.1.1",
+    "sharp": "^0.35.6",
     "typescript": "~6.0.2",
     "vitest": "^3.2.0"
   },

@@ -430,12 +430,25 @@ actually extends.
 | Function | Description |
 | --- | --- |
 | `loadPlacedScene(root, placements, resolveUrl, opts?)` | Loads and assembles a placed scene: dedupes by mesh name, loads every distinct mesh in parallel, tolerates individual mesh failures, `.clone()`s (sharing GPU buffers) + transforms one instance per placement. `resolveUrl` replaces a hardcoded `${ASSET_BASE}/meshes/${name}.gltf` convention with a callback the host still owns. |
+| `opts.loader` | Optional `GLTFLoader`; defaults to `createGltfLoader()`, and an injected loader gets the meshopt decoder if it has none. |
 
 ### `gltf.ts`
 
 | Function | Description |
 | --- | --- |
-| `loadGltfModel(url, loader?)` | Loads a glTF document and converts it to a `Model3D`. |
+| `loadGltfModel(url, loader?)` | Loads a glTF document and converts it to a `Model3D`. Without a `loader` it uses `createGltfLoader()`; an injected loader is used as is, except that it gets the meshopt decoder if it has none. |
+| `createGltfLoader(manager?)` | A `GLTFLoader` with three's `MeshoptDecoder` registered, so it reads compressed GLBs (below) as well as plain ones. Build your own loaders with this (or pass yours through `withGltfDecoders`) wherever you attach plugins. |
+| `withGltfDecoders(loader)` | Registers three's `MeshoptDecoder` on `loader` unless it already has a decoder; returns `loader`. |
+
+**Compressed GLBs.** Seer exporters write GLBs with `EXT_meshopt_compression`
+geometry and `EXT_texture_webp` textures (`@seer-project/gltf/compress`).
+Every loader in this package reads them: meshopt through the decoder above
+(`three/addons/libs/meshopt_decoder.module.js`, WebAssembly, no worker), WebP
+through `GLTFLoader`'s built-in `EXT_texture_webp` support and the browser's
+native WebP decoder (every current browser; nothing to register). A project
+that constructs its own `GLTFLoader` anywhere else must call
+`setMeshoptDecoder` itself, or the load fails with "setMeshoptDecoder must be
+called before loading compressed files".
 | `toModel3D(gltf)` | Converts an already-loaded glTF document (`{scene, animations}`) to a `Model3D`, capturing each mesh's original material and whether any mesh carries a real texture map. |
 
 ### `stats.ts`

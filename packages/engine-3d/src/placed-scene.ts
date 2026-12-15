@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createGltfLoader, withGltfDecoders } from './gltf.js';
 
 /** One placed instance of a named mesh — flower's `ScenePlacementData`, generalized (`objectPath`/`meshObjectName` stay project-local, they're PS3-package provenance, not something this package needs to know about). */
 export interface Placement {
@@ -21,6 +22,7 @@ export interface PlacedSceneResult {
 }
 
 export interface LoadPlacedSceneOptions {
+  /** Defaults to `createGltfLoader()`; a custom loader gets the meshopt decoder if it has none. */
   loader?: GLTFLoader;
 }
 
@@ -39,7 +41,7 @@ export async function loadPlacedScene(
   resolveUrl: (meshName: string) => string,
   opts: LoadPlacedSceneOptions = {},
 ): Promise<PlacedSceneResult> {
-  const loader = opts.loader ?? new GLTFLoader();
+  const loader = opts.loader ? withGltfDecoders(opts.loader) : createGltfLoader();
   const uniqueMeshNames = [...new Set(placements.map((p) => p.mesh))];
   const loadedByName = new Map<string, THREE.Object3D>();
   let meshLoadFailures = 0;
