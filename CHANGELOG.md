@@ -178,6 +178,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- `@seer-project/arcade` — the CPS2 renderer draws tilemaps in tile runs and
+  clips sprites up front: about four times faster on recorded D&D play, with
+  the same pixels. A `Cps2Gfx` must not change a tile array it has returned.
 - `@seer-project/engine-3d` — `loadGltfModel` and `loadPlacedScene` read
   compressed GLBs. Their default loader is now `createGltfLoader()` rather
   than a bare `GLTFLoader`, and a loader passed in gets the meshopt decoder

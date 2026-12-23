@@ -140,12 +140,17 @@ const TRANSPARENT_PEN = 15;
 const OBJ_WORDS = CPS2_OBJRAM_SIZE / 2;
 /** Priority-bitmap value MAME writes for every opaque sprite pixel (blocks later sprites). */
 const PRI_SPRITE = 31;
+const TILE_EMPTY = 0;
+const TILE_MIXED = 1;
+const TILE_SOLID = 2;
 
 /**
  * Decoded CPS2 graphics, one pen (0-15) per pixel, row-major, looked up by
  * PHYSICAL tile code (after {@link cps2ScrollBankMap} / {@link cps2SpriteCode}).
  * `null` = tile not available: drawn fully transparent (the way MAME draws an
- * out-of-range code). Lets a port ship only the tiles it needs.
+ * out-of-range code). Lets a port ship only the tiles it needs. A returned
+ * array must not change afterwards: the renderer remembers, per array, whether
+ * the tile is empty or fully opaque.
  */
 export interface Cps2Gfx {
   /** 8x8 tile `code` in the 8x8 code space; `set` 0 = `CPS1_LAYOUT_8X8` (left half), 1 = `_8X8_2` (right half). 64 pens. */
@@ -387,6 +392,8 @@ export class Cps2Renderer {
   /** MAME's screen priority bitmap: tilemap coverage bits 1/2/4, 31 = sprite drawn. */
   private readonly pri = new Uint8Array(CPS2_SCREEN_WIDTH * CPS2_SCREEN_HEIGHT);
 
+  private readonly tileCoverage = new WeakMap<Uint8Array, number>();
+
   constructor(gfx: Cps2Gfx) {
     this.gfx = gfx;
   }
@@ -414,11 +421,8 @@ export class Cps2Renderer {
   }
 
   private drawTilemap(state: Cps2BoardState, layer: 1 | 2 | 3, primask: number, px: Uint16Array): void {
-    const W = CPS2_SCREEN_WIDTH;
     const H = CPS2_SCREEN_HEIGHT;
     const { gfxRam, cpsA } = state;
-    const pri = this.pri;
-    const gfx = this.gfx;
     const shift = layer === 1 ? 3 : layer === 2 ? 4 : 5;
     const size = 1 << shift;
     const sub = size - 1;
@@ -426,47 +430,91 @@ export class Cps2Renderer {
     const base = cps2BaseWord(cpsA[CPS_A.SCROLL1_BASE + layer - 1], SCROLL_ALIGN);
     const scrollX = cpsA[CPS_A.SCROLL1_X + 2 * (layer - 1)];
     const scrollY = cpsA[CPS_A.SCROLL1_Y + 2 * (layer - 1)];
-    const colourBase = 0x20 * layer * 16;
-    const type = layer === 1 ? 'scroll1' : layer === 2 ? 'scroll2' : 'scroll3';
     // SCROLL2 row scroll (MAME): line i of the 256-line raster takes X scroll scroll2x + other[(i + ROWSCROLL_OFFS) & 0x3ff]
     const rowScroll = layer === 2 && (cpsA[CPS_A.VIDEOCONTROL] & 1) !== 0;
     const otherBase = cps2BaseWord(cpsA[CPS_A.OTHER_BASE], OTHER_ALIGN);
     const otherOffs = cpsA[CPS_A.ROWSCROLL_OFFS];
 
-    for (let y = 0; y < H; y++) {
-      const line = y + CPS2_VISIBLE_Y0;
-      const ty = (line + scrollY) & mapMask;
-      const row = ty >> shift;
-      const inY = ty & sub;
-      const sx = rowScroll ? scrollX + gfxRam[(otherBase + ((line + otherOffs) & 0x3ff)) & (GFXRAM_WORDS - 1)] : scrollX;
-      const o = y * W;
-      let lastCol = -1;
-      let pens: Uint8Array | null = null;
-      let rowOff = 0;
-      let flipX = false;
-      let colour = 0;
-      for (let x = 0; x < W; x++) {
-        const tx = (x + CPS2_VISIBLE_X0 + sx) & mapMask;
-        const col = tx >> shift;
-        if (col !== lastCol) {
-          lastCol = col;
-          const wi = (base + 2 * cps2TilemapIndex(layer, col, row)) & (GFXRAM_WORDS - 1);
-          const code = gfxRam[wi];
-          const attr = gfxRam[(wi + 1) & (GFXRAM_WORDS - 1)];
-          const phys = cps2ScrollBankMap(code, type);
-          pens = layer === 1 ? gfx.tile8(phys, col & 1) : layer === 2 ? gfx.tile16(phys) : gfx.tile32(phys);
-          flipX = (attr & 0x20) !== 0;
-          rowOff = ((attr & 0x40) !== 0 ? sub - inY : inY) * size;
-          colour = colourBase + (attr & 0x1f) * 16;
+    if (rowScroll) {
+      // every line has its own X scroll: one-line strips
+      for (let y = 0; y < H; y++) {
+        const line = y + CPS2_VISIBLE_Y0;
+        const sx = scrollX + gfxRam[(otherBase + ((line + otherOffs) & 0x3ff)) & (GFXRAM_WORDS - 1)];
+        this.drawTileRow(gfxRam, base, layer, (line + scrollY) & mapMask, sx, y, 1, primask, px);
+      }
+      return;
+    }
+    for (let y = 0; y < H; ) {
+      const ty = (y + CPS2_VISIBLE_Y0 + scrollY) & mapMask;
+      const lines = Math.min(size - (ty & sub), H - y);
+      this.drawTileRow(gfxRam, base, layer, ty, scrollX, y, lines, primask, px);
+      y += lines;
+    }
+  }
+
+  /** Draw `lines` screen lines from `y` on, all inside one tile row of the map (first map line `ty`), at one X scroll. */
+  private drawTileRow(gfxRam: Uint16Array, base: number, layer: 1 | 2 | 3, ty: number, scrollX: number, y: number, lines: number, primask: number, px: Uint16Array): void {
+    const W = CPS2_SCREEN_WIDTH;
+    const pri = this.pri;
+    const gfx = this.gfx;
+    const shift = layer + 2;
+    const size = 1 << shift;
+    const sub = size - 1;
+    const mapMask = 64 * size - 1;
+    const row = ty >> shift;
+    const inY = ty & sub;
+    const colourBase = 0x20 * layer * 16;
+    const type = layer === 1 ? 'scroll1' : layer === 2 ? 'scroll2' : 'scroll3';
+    for (let x = 0; x < W; ) {
+      const tx = (x + CPS2_VISIBLE_X0 + scrollX) & mapMask;
+      const col = tx >> shift;
+      const ix = tx & sub;
+      const x0 = x;
+      const n = Math.min(size - ix, W - x);
+      x += n;
+      const wi = (base + 2 * cps2TilemapIndex(layer, col, row)) & (GFXRAM_WORDS - 1);
+      const attr = gfxRam[(wi + 1) & (GFXRAM_WORDS - 1)];
+      const phys = cps2ScrollBankMap(gfxRam[wi], type);
+      const pens = layer === 1 ? gfx.tile8(phys, col & 1) : layer === 2 ? gfx.tile16(phys) : gfx.tile32(phys);
+      if (!pens) continue;
+      const fill = this.coverage(pens);
+      if (fill === TILE_EMPTY) continue;
+      const colour = colourBase + (attr & 0x1f) * 16;
+      const step = (attr & 0x20) !== 0 ? -1 : 1;
+      const first = step < 0 ? sub - ix : ix;
+      const flipY = (attr & 0x40) !== 0;
+      for (let l = 0; l < lines; l++) {
+        let s = (flipY ? sub - inY - l : inY + l) * size + first;
+        let o = (y + l) * W + x0;
+        const end = o + n;
+        if (fill === TILE_SOLID) {
+          for (; o < end; o++, s += step) {
+            px[o] = colour + pens[s];
+            pri[o] |= primask;
+          }
+        } else {
+          for (; o < end; o++, s += step) {
+            const pen = pens[s];
+            if (pen !== TRANSPARENT_PEN) {
+              px[o] = colour + pen;
+              pri[o] |= primask;
+            }
+          }
         }
-        if (!pens) continue;
-        const ix = tx & sub;
-        const pen = pens[rowOff + (flipX ? sub - ix : ix)];
-        if (pen === TRANSPARENT_PEN) continue;
-        px[o + x] = colour + pen;
-        pri[o + x] |= primask;
       }
     }
+  }
+
+  /** Whether a decoded tile is fully transparent, fully opaque or mixed; remembered per decoded tile (they never change). */
+  private coverage(pens: Uint8Array): number {
+    let c = this.tileCoverage.get(pens);
+    if (c === undefined) {
+      let clear = 0;
+      for (let i = 0; i < pens.length; i++) if (pens[i] === TRANSPARENT_PEN) clear++;
+      c = clear === 0 ? TILE_SOLID : clear === pens.length ? TILE_EMPTY : TILE_MIXED;
+      this.tileCoverage.set(pens, c);
+    }
+    return c;
   }
 
   /** MAME `find_last_sprite()`: index (in words) of the last object before the end marker, -4 when the list is empty. */
@@ -522,16 +570,18 @@ export class Cps2Renderer {
     const H = CPS2_SCREEN_HEIGHT;
     const pri = this.pri;
     const colour = col * 16;
-    for (let r = 0; r < 16; r++) {
-      const y = by + r - CPS2_VISIBLE_Y0;
-      if (y < 0 || y >= H) continue;
-      const srcRow = (flipY ? 15 - r : r) * 16;
-      for (let c = 0; c < 16; c++) {
-        const x = bx + c - CPS2_VISIBLE_X0;
-        if (x < 0 || x >= W) continue;
-        const pen = pens[srcRow + (flipX ? 15 - c : c)];
+    const y0 = by - CPS2_VISIBLE_Y0;
+    const x0 = bx - CPS2_VISIBLE_X0;
+    const r1 = Math.min(16, H - y0);
+    const c0 = Math.max(0, -x0);
+    const c1 = Math.min(16, W - x0);
+    const step = flipX ? -1 : 1;
+    for (let r = Math.max(0, -y0); r < r1; r++) {
+      let s = (flipY ? 15 - r : r) * 16 + (flipX ? 15 - c0 : c0);
+      let o = (y0 + r) * W + x0 + c0;
+      for (let c = c0; c < c1; c++, s += step, o++) {
+        const pen = pens[s];
         if (pen === TRANSPARENT_PEN) continue;
-        const o = y * W + x;
         const p = pri[o];
         if (p !== PRI_SPRITE && ((pmask >>> p) & 1) === 0) px[o] = colour + pen;
         pri[o] = PRI_SPRITE;
