@@ -1,0 +1,79 @@
+{
+  "name": "@seer-project/lit-3d",
+  "version": "0.1.0",
+  "description": "Real-time ray-traced lighting for low-poly game models: soft sun shadows, contact shading, glow and a settings panel (WebGL2), as an engine-3d render path or on its own",
+  "license": "AGPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Shaid/seer.git",
+    "directory": "packages/lit-3d"
+  },
+  "keywords": [
+    "three.js",
+    "webgl2",
+    "ray-tracing",
+    "shadows",
+    "viewer",
+    "reverse-engineering"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./three": {
+      "types": "./dist/three.d.ts",
+      "import": "./dist/three.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/__tests__",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run lint && npm test",
+    "pretest": "npm run build",
+    "test": "vitest run",
+    "lint": "eslint src/"
+  },
+  "peerDependencies": {
+    "@seer-project/engine-3d": "^0.1.0",
+    "three": "^0.185.1"
+  },
+  "peerDependenciesMeta": {
+    "@seer-project/engine-3d": {
+      "optional": true
+    },
+    "three": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@seer-project/engine-3d": "^0.1.0",
+    "jsdom": "^25.0.0",
+    "three": "^0.185.1",
+    "typescript": "~6.0.2",
+    "vitest": "^3.2.0"
+  },
+  "homepage": "https://seer.shaid.net",
+  "bugs": {
+    "url": "https://github.com/Shaid/seer/issues"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "dependencies": {
+    "@types/three": "^0.185.4"
+  }
+}

@@ -13,6 +13,13 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- `@seer-project/lit-3d` (new package): real-time ray-traced lighting for
+  flat-coloured polygon models in WebGL2: soft sun shadows, contact shading,
+  glow, a floor, and a settings panel. The main entry needs no three.js;
+  `@seer-project/lit-3d/three` is a `RenderPath` for `engine-3d`'s viewport and
+  a ready-made `LitMode` for a mesh viewer. No textures: `engine-3d`'s cinematic
+  and photo tiers remain the choice for textured models.
+
 - `@seer-project/gltf/compress`: **shared textures**, the approved
   (2026-12-16) variant of the GLB convention for trees whose models reuse
   the same textures. Geometry, skins and animation stay in each GLB; every

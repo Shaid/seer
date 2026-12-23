@@ -1,0 +1,177 @@
+/**
+ * Lit mode in the asset viewer: a render path for engine-3d's viewport, beside its own flat renderer.
+ *
+ * It draws with three.js's own WebGL context, on its canvas, under its camera and controls. A second
+ * canvas would need its own copy of the size, the pointer events and the context, of which a browser
+ * allows about 16; sharing costs a reset of three.js's state cache after each draw.
+ *
+ * The viewport calls `render` at every display refresh. This draws only if the picture would change: once
+ * per movement of the camera, at a quality the machine keeps up with, and once more, better, when it has
+ * come to rest. An idle viewer therefore costs no GPU time (the canvas keeps its picture).
+ */
+import * as THREE from 'three';
+import type { RenderPath } from '@seer-project/engine-3d';
+import { LIT_CHOICES, LIT_LEVELS, LitGovernor } from './quality.js';
+import { DEFAULT_SETTINGS, lookOf, type LitSettings } from './settings.js';
+import { litUnsupported } from './passes.js';
+import { moveSun } from './sun.js';
+import { buildLitMesh, framing, type LitMesh } from './mesh-geometry.js';
+import { MeshRenderer, type MeshView } from './mesh-renderer.js';
+import { asLinear, cameraOf, collect, openingOf, sceneryOf, type Materials, type PaintRule, type Scenery } from './three-scene.js';
+
+/** Where the sun stands with the panel at 0: high, left of the camera's first place. */
+const SUN: readonly [number, number, number] = [-0.42, 0.68, 0.6];
+/** The camera has come to rest after this long, in ms. */
+const REST = 180;
+
+export interface LitSubject {
+  object: THREE.Object3D;
+  rule?: PaintRule;
+  /** The materials the object came with, if a render mode may have swapped them. */
+  materials?: Materials;
+  /** Whether it is moving now, so that it has to be read again for every picture. */
+  moving?: () => boolean;
+}
+
+/** Why this renderer cannot draw lit pictures, or null. */
+export const litProblem = (renderer: THREE.WebGLRenderer): string | null => litUnsupported(renderer.getContext() as WebGL2RenderingContext);
+
+export class LitPath implements RenderPath {
+  private readonly three: THREE.WebGLRenderer;
+  private readonly lit: MeshRenderer;
+  private readonly governor = new LitGovernor();
+  private subject: LitSubject | null = null;
+  private settings: LitSettings = { ...DEFAULT_SETTINGS };
+  private stale = true;
+  /** What the last picture showed. */
+  private shown = '';
+  private shownCamera: number[] = [];
+  private changedAt = 0;
+  private resting = false;
+  private changes = 0;
+  /** Pictures drawn, for the checks. */
+  draws = 0;
+  mesh: LitMesh | null = null;
+  /** The model is a whole scene, with a sky and a sea. */
+  scenery: Scenery | null = null;
+
+  constructor(three: THREE.WebGLRenderer) {
+    this.three = three;
+    this.lit = new MeshRenderer(three.getContext() as WebGL2RenderingContext);
+    this.lit.onGpuTime = (ms) => this.governor.gpuTime(ms);
+    three.resetState();
+  }
+
+  get stats() {
+    return this.lit.stats;
+  }
+
+  setSubject(subject: LitSubject | null): void {
+    this.subject = subject;
+    this.scenery = subject && sceneryOf(subject.object);
+    this.stale = true;
+    this.governor.reset();
+  }
+
+  setSettings(s: LitSettings): void {
+    this.settings = { ...s };
+    this.changes++;
+  }
+
+  invalidateSceneContents(): void {
+    this.stale = true;
+  }
+
+  /** The picture for a camera, at a quality level or the settings'. */
+  view(camera: THREE.PerspectiveCamera, level: number): MeshView {
+    const { settings } = this;
+    return { camera: cameraOf(camera), look: lookOf(settings), sun: unit(moveSun(SUN, settings)), floor: settings.floor, scenery: this.scenery, quality: LIT_LEVELS[level]! };
+  }
+
+  /** Move the camera along its line of sight until the model fills the picture; into a scene, to a place low down in it. */
+  frame(camera: THREE.PerspectiveCamera, target: THREE.Vector3): void {
+    this.update();
+    if (!this.mesh || !this.subject) return;
+    const opening = this.scenery && openingOf(this.subject.object, camera.fov);
+    if (opening) {
+      camera.position.copy(opening.position);
+      target.copy(opening.target);
+      camera.lookAt(target);
+      camera.near = opening.position.distanceTo(target) / 100;
+      camera.far = 10 / this.mesh.scale;
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      return;
+    }
+    const c = cameraOf(camera), d = framing(this.mesh, c.right, c.up, c.forward, c.half);
+    target.set(...this.mesh.centre);
+    camera.position.copy(target).addScaledVector(new THREE.Vector3(...c.forward), -d);
+    camera.near = d / 1000;
+    camera.far = d * 100;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+  }
+
+  /** Read the model again if it has changed. */
+  update(): void {
+    if (!this.subject || !(this.stale || this.subject.moving?.())) return;
+    this.stale = false;
+    this.mesh = buildLitMesh(collect(this.subject.object, this.subject.rule ?? asLinear, this.subject.materials));
+    this.lit.setMesh(this.mesh);
+    this.three.resetState();
+    this.changes++;
+  }
+
+  render(_scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+    this.lit.collectTimes();
+    if (!this.subject) return;
+    this.update();
+    camera.updateMatrixWorld();
+    const { width, height } = this.three.domElement;
+    const now = performance.now();
+    const showing = `${width}x${height} ${this.changes} ${camera.projectionMatrix.elements.join()}`;
+    if (showing !== this.shown || this.moved(camera)) {
+      if (this.shown && now - this.changedAt < 100 && !this.lit.timed) this.governor.interval(now - this.changedAt);
+      this.shown = showing;
+      this.shownCamera = [...camera.matrixWorld.elements];
+      this.changedAt = now;
+      this.resting = false;
+    } else if (this.resting || now - this.changedAt < REST) return;
+    else this.resting = true;
+    const { quality } = this.settings;
+    const level = quality === 'auto' ? (this.resting ? Math.max(0, this.governor.level - 2) : this.governor.level) : LIT_CHOICES[quality];
+    this.lit.onGpuTime = this.resting ? null : (ms) => this.governor.gpuTime(ms);
+    this.draw(this.view(camera, level));
+  }
+
+  /** Whether the camera is elsewhere by an amount that can be seen: the controls' damping creeps on long after. */
+  private moved(camera: THREE.PerspectiveCamera): boolean {
+    const m = camera.matrixWorld.elements, { mesh, shownCamera: old } = this;
+    const near = mesh ? Math.max(1e-3 / mesh.scale, Math.hypot(...[0, 1, 2].map((k) => m[12 + k]! - mesh.centre[k]!))) : 1;
+    return m.some((v, i) => !(Math.abs(v - old[i]!) <= (i < 12 ? 5e-5 : 5e-5 * near)));
+  }
+
+  draw(view: MeshView): void {
+    this.lit.render(view);
+    this.three.resetState();
+    this.draws++;
+  }
+
+  /** Checks only: raw values at the pixel centres. */
+  debug(view: MeshView, w: number, h: number, show: number): Float32Array {
+    this.update();
+    const out = this.lit.debug(view, w, h, show);
+    this.three.resetState();
+    return out;
+  }
+
+  dispose(): void {
+    this.lit.dispose();
+    this.three.resetState();
+  }
+}
+
+const unit = (v: readonly [number, number, number]): [number, number, number] => {
+  const l = Math.hypot(...v);
+  return [v[0] / l, v[1] / l, v[2] / l];
+};

@@ -56,6 +56,10 @@ custom export backgrounds (existing white/black/transparent/checkered stays
 the only option), and the **raycasting tier** (see §1.10 — retained as a
 documented future tier, with the two problems that got it cut written down).
 
+> **2026-12-24.** Real-time ray-traced shadows and contact shading now exist for
+> flat-coloured models, in their own package, `@seer-project/lit-3d`, as a
+> `RenderPath`. It has no textures, so the tiers below are unchanged.
+
 Verified against the installed three.js 0.185.1: `EffectComposer`,
 `UnrealBloomPass`, `GTAOPass`, `BokehPass`, `OutputPass` and `FXAAPass` all
 exist in `examples/jsm/postprocessing/` and are typed in
