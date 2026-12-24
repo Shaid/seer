@@ -3,7 +3,7 @@
  * remembered settings beside the model. The host gives a button and places `element`.
  */
 import type { MeshSession } from '@seer-project/engine-3d';
-import { DEFAULT_STORE, LightingPanel, FOR_WATER, NOT_FOR_MESHES, storedSettings } from './panel.js';
+import { DEFAULT_STORE, FOR_RETRO, FOR_WATER, LightingPanel, NOT_FOR_MESHES, NOT_FOR_RETRO, storedSettings } from './panel.js';
 import { LitPath, litProblem, type LitSubject } from './lit-path.js';
 import { LIT_SCHEMA } from './settings.js';
 
@@ -21,6 +21,7 @@ export class LitMode {
   private readonly observer: ResizeObserver;
   private panel: LightingPanel | null = null;
   private open = false;
+  private retro = false;
   private readonly store: string;
 
   constructor(session: MeshSession, button: HTMLButtonElement, store = DEFAULT_STORE) {
@@ -58,6 +59,7 @@ export class LitMode {
         this.session.viewport.setRenderPath(this.path);
       }
       this.path.setSubject(subject);
+      this.retro = !!subject.retro;
       this.applicable();
     } catch (e) {
       this.stop();
@@ -79,8 +81,8 @@ export class LitMode {
   /** Show the settings that do something here. */
   private applicable(): void {
     if (!this.path) return;
-    const scene = this.path.scenery !== null, water = scene || this.path.floor === 'water';
-    this.panel?.showOnly((key) => !NOT_FOR_MESHES.includes(key) && !(scene && key === 'floor') && (water || !FOR_WATER.includes(key)));
+    const scene = this.path.scenery !== null, water = scene || this.path.floor === 'water', no = this.retro ? NOT_FOR_RETRO : FOR_RETRO;
+    this.panel?.showOnly((key) => !no.includes(key) && !NOT_FOR_MESHES.includes(key) && !(scene && key === 'floor') && (water || !FOR_WATER.includes(key)));
   }
 
   /** Back to three.js's own drawing. */

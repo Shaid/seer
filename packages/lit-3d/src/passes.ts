@@ -246,8 +246,8 @@ export abstract class LitPasses {
     this.stats.nodes = tree.nodeCount;
   }
 
-  /** Light the part numbers and put the picture on the canvas, in the rectangle `view` of it. */
-  protected light(scene: LitScene, quality: LitQuality, view: readonly [x: number, y: number, w: number, h: number], pattern = 0): void {
+  /** Light the part numbers and put the picture on the canvas, in the rectangle `view` of it; `pixels`: as square pixels. */
+  protected light(scene: LitScene, quality: LitQuality, view: readonly [x: number, y: number, w: number, h: number], pattern = 0, pixels = false): void {
     const gl = this.gl;
     const { look } = scene;
     const T = this.targets!;
@@ -316,6 +316,7 @@ export abstract class LitPasses {
     gl.uniform4f(this.finish.u.uView!, ...view);
     gl.uniform1f(this.finish.u.uGlowAmount!, look.spread);
     gl.uniform1f(this.finish.u.uExposure!, look.exposure);
+    gl.uniform1i(this.finish.u.uPixels!, pixels ? 1 : 0);
     this.fullscreen();
   }
 

@@ -22,6 +22,18 @@ export const LIT_LEVELS: readonly LitQuality[] = [
   { scale: 0.35, div: 2, rays: [1, 1, 0] },
 ];
 
+/**
+ * A picture at an old machine's resolution, shown as large square pixels. It is small enough for the best quality
+ * everywhere. `smooth`: four samples a pixel instead of one.
+ */
+export interface Retro {
+  /** Pixels from top to bottom; they are square, so the width follows. */
+  lines: number;
+  smooth: boolean;
+}
+/** The Amiga's and the ST's low resolution. */
+export const RETRO_LINES = 200;
+
 export type LitQualityChoice = 'auto' | 'high' | 'medium' | 'low';
 export const LIT_CHOICES: Record<Exclude<LitQualityChoice, 'auto'>, number> = { high: 0, medium: 2, low: 4 };
 

@@ -33,6 +33,8 @@ export interface LitSubject {
   moving?: () => boolean;
   /** Seconds, for what moves by itself: the waves. Without it they stand still, and an idle picture costs nothing. */
   time?: () => number;
+  /** Draw at an old machine's resolution: its lines from top to bottom (`RETRO_LINES`). */
+  retro?: number | null;
 }
 
 /** Why this renderer cannot draw lit pictures, or null. */
@@ -94,7 +96,7 @@ export class LitPath implements RenderPath {
   /** The picture for a camera, at a quality level or the settings'. */
   view(camera: THREE.PerspectiveCamera, level: number): MeshView {
     const { settings } = this;
-    return { camera: cameraOf(camera), look: lookOf(settings), sun: unit(moveSun(SUN, settings)), floor: settings.floor, scenery: this.scenery, time: this.subject?.time?.() ?? 0, quality: LIT_LEVELS[level]! };
+    return { camera: cameraOf(camera), look: lookOf(settings), sun: unit(moveSun(SUN, settings)), floor: settings.floor, scenery: this.scenery, time: this.subject?.time?.() ?? 0, quality: LIT_LEVELS[level]!, retro: this.subject?.retro ? { lines: this.subject.retro, smooth: settings.edges === 'smooth' } : null };
   }
 
   /** Move the camera along its line of sight until the model fills the picture; into a scene, to a place low down in it. */

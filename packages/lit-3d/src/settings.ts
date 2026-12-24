@@ -38,13 +38,15 @@ export interface LitSettings {
   waves: number;
   reflections: number;
   quality: LitQualityChoice;
+  /** Retro pictures: whether the edges of shapes are smoothed. */
+  edges: 'smooth' | 'hard';
 }
 
 export const DEFAULT_SETTINGS: Readonly<LitSettings> = {
   sun: 1, sunTurn: 0, sunLift: 0, softness: 1, warmth: 0,
   shadows: true, shadowDarkness: 1, contact: 1, contactReach: 1,
   sky: 1, bounce: 1, engines: 1, glow: 1, highlights: 1, exposure: 0,
-  planet: 'bands', floor: 'ground', waves: 1, reflections: 1, quality: 'auto',
+  planet: 'bands', floor: 'ground', waves: 1, reflections: 1, quality: 'auto', edges: 'smooth',
 };
 
 type Key<T> = { [K in keyof LitSettings]: LitSettings[K] extends T ? K : never }[keyof LitSettings];
@@ -80,6 +82,7 @@ export const CHOICES: { readonly [K in ChoiceKey]: readonly (readonly [LitSettin
   planet: [['bands', 'Hard bands'], ['hard', 'Single hard edge'], ['smooth', 'Smooth']],
   floor: [['ground', 'Ground'], ['water', 'Water'], ['off', 'None']],
   quality: [['auto', 'Automatic'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']],
+  edges: [['smooth', 'Smooth'], ['hard', 'Hard']],
 };
 
 /** Choices a host adds to the settings, for things only it can draw. */

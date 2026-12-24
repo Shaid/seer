@@ -36,6 +36,14 @@ describe('buildLitMesh', () => {
     }
   });
 
+  it('casts with faces it does not draw', () => {
+    const tris = [...square(10, 0), ...square(3, 5, { colour: blue })];
+    const m = buildLitMesh(input(tris, { unseen: Uint8Array.from([1, 0, 0, 1]) }));
+    expect(m.counts.triangles).toBe(2);
+    expect(m.vertices.length).toBe(2 * 3 * MESH_FLOATS);
+    expect(m.casters.length).toBe(4 * 9);
+  });
+
   it('tells the caster tree which part each triangle is', () => {
     const m = buildLitMesh(input([...square(10, 0), ...square(1, 0, { colour: red }), ...square(3, 5, { colour: blue })]));
     const tree = buildTree(m.casters, m.faces, m.casterParts);

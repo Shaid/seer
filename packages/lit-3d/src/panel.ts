@@ -53,6 +53,7 @@ const GROUPS: readonly { title: string; rows: readonly Row[] }[] = [
     { key: 'waves', label: 'Waves', show: percent, hint: 'Height of the waves on the water' },
     { key: 'reflections', label: 'Reflections', show: percent, hint: 'How much the water mirrors' },
     { key: 'quality', label: 'Quality', hint: 'Rays and resolution; automatic keeps the picture moving smoothly' },
+    { key: 'edges', label: 'Edges', hint: 'Whether the edges of shapes are smoothed (antialiased) at the original resolution' },
   ] },
 ];
 
@@ -60,6 +61,9 @@ const GROUPS: readonly { title: string; rows: readonly Row[] }[] = [
 export const NOT_FOR_MESHES: readonly string[] = ['planet', 'engines'];
 /** Settings that need water to show. */
 export const FOR_WATER: readonly string[] = ['waves', 'reflections'];
+/** Settings for retro pictures only, and those that do nothing in one: it is always drawn at the best quality. */
+export const FOR_RETRO: readonly string[] = ['edges'];
+export const NOT_FOR_RETRO: readonly string[] = ['quality'];
 
 const CSS = `
 .lit-panel { box-sizing:border-box; width:320px; flex:none; overflow:auto; overscroll-behavior:contain; padding:10px 12px 14px; background:#181818; color:#ccc; font:12px/1.3 system-ui,sans-serif; border-left:1px solid #333; }

@@ -51,6 +51,18 @@ The water floor, and a scene's sea, have waves and mirror the model in its own c
 sine waves that tilt the surface's normal; the surface itself stays flat. They stand still unless the subject has
 `time` (seconds), so that an idle picture still costs nothing. The panel's Waves and Reflections turn both down to none.
 
+### Retro pictures
+
+`retro: RETRO_LINES` in `LitMode.start`'s subject (`MeshView.retro` in the core) draws at an old machine's resolution, 200 lines
+unless told otherwise, with all of the light and at the best quality, and shows it as square pixels. The panel then
+has an Edges setting: smooth (four samples a pixel) or hard (one).
+
+### Without a viewer
+
+`MeshRenderer` and `buildLitMesh` in the main entry draw onto a WebGL2 canvas of your own. `MeshView.picture` puts a picture
+(RGBA, any size, its pixels kept square and sharp) behind the model in place of the backdrop. `MeshInput.unseen` marks
+triangles that are not drawn but still cast shadows, for games that leave out faces turned away.
+
 ## What a model file can say
 
 | In the file | Effect |

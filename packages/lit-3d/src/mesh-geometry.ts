@@ -42,6 +42,8 @@ export interface MeshInput {
   /** Three numbers a point, and its linear colour. */
   points: Float32Array;
   pointColours: Float32Array;
+  /** One a triangle: 1 if it is not drawn, but casts its shadow (a face the game leaves out from here). */
+  unseen?: Uint8Array | null;
   /** The middle and scale to use, for a scene whose parts move about: its own would change with them, and the light's reach too. */
   frame?: { centre: readonly [number, number, number]; scale: number } | null;
 }
@@ -277,6 +279,11 @@ export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
   const order = live.slice();
   if (!options.unordered) order.sort((a, b) => m.layers[a]! - m.layers[b]! || pieceArea[pieces.find(b)]! - pieceArea[pieces.find(a)]! || a - b);
 
+  // Unseen faces go last: they are among the casters and not among what is drawn.
+  const unseen = (t: number) => m.unseen?.[t] ?? 0;
+  if (m.unseen) order.sort((a, b) => unseen(a) - unseen(b));
+  const shown = m.unseen ? order.filter((t) => !unseen(t)).length : order.length;
+
   // The table: the backdrop, the triangles' parts, the lines' and points' colours, and the floor last.
   const flatColours = new Map<string, number>();
   const unlit: number[] = [];
@@ -337,7 +344,7 @@ export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
   table[o + 7] = lowest;
   table[o + 16] = sea === null ? planeCount + total + 1 : 1;
 
-  const vertices = new Float32Array((order.length * 3 + lineCount * 2 + pointCount) * MESH_FLOATS);
+  const vertices = new Float32Array((shown * 3 + lineCount * 2 + pointCount) * MESH_FLOATS);
   let v = 0;
   const put = (from: Float32Array, at: number, part: number, moved: boolean) => {
     for (let k = 0; k < 3; k++) vertices[v++] = moved ? from[at + k]! : (from[at + k]! - centre[k]!) * scale;
@@ -345,7 +352,7 @@ export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
   };
   const casters = new Float32Array(order.length * 9), faces = new Float32Array(order.length), casterParts = new Float32Array(order.length);
   order.forEach((t, i) => {
-    for (let k = 0; k < 3; k++) put(P, t * 9 + k * 3, m.oneSided[t] ? -partOf[t]! : partOf[t]!, true);
+    if (i < shown) for (let k = 0; k < 3; k++) put(P, t * 9 + k * 3, m.oneSided[t] ? -partOf[t]! : partOf[t]!, true);
     casters.set(P.subarray(t * 9, t * 9 + 9), i * 9);
     faces[i] = isSoft[t] ? planeCount + t + 1 : planeOf[t]! + 1;
     casterParts[i] = partOf[t]!;
@@ -366,7 +373,7 @@ export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
   return {
     sea: sea !== null, cards,
     centre, scale, lowest, table, parts, soft, vertices, casters, faces, casterParts,
-    counts: { triangles: order.length, lines: lineCount, points: pointCount },
+    counts: { triangles: shown, lines: lineCount, points: pointCount },
     report: { triangles: order.length, planes: planeCount, soft: softCount, dropped: total - order.length },
   };
 }

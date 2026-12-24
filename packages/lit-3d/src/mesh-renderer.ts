@@ -7,7 +7,7 @@
  */
 import { buildTree, refitTree, type CasterTree } from './bvh.js';
 import { LitPasses, program, type LitLook, type LitScene, type Program, type Uniforms } from './passes.js';
-import type { LitQuality } from './quality.js';
+import { LIT_LEVELS, type LitQuality, type Retro } from './quality.js';
 import { MESH_FS, MESH_VS, SOFT_PER_ROW, SOFT_TEXELS } from './shaders.js';
 import { PART_TEXELS, toLinear } from './parts.js';
 import { MESH_FLOATS, turnCards, type LitMesh } from './mesh-geometry.js';
@@ -35,10 +35,14 @@ export interface MeshView {
   floor: Floor;
   /** Instead of the neutral backdrop and the floor of `floor`: a scene's own flat sky, and its sea; sRGB. */
   scenery?: { sky: Vec3; sea: Vec3 } | null;
+  /** Instead of the backdrop: a picture over the whole view, sRGB, top row first. Its pixels stay square and sharp. */
+  picture?: { data: Uint8Array | Uint8ClampedArray; width: number; height: number } | null;
   quality: LitQuality;
+  /** At an old machine's resolution instead of the canvas's; `quality` is then not used. */
+  retro?: Retro | null;
   /** Seconds, for the waves. */
   time?: number;
-  /** Checks only: one sample at the pixel centre. */
+  /** One sample at the pixel centre: for checks, and retro pictures with hard edges. */
   centre?: boolean;
   /** Checks only: moves the shadow rays' pattern. */
   pattern?: number;
@@ -73,6 +77,7 @@ export class MeshRenderer extends LitPasses {
   private readonly floorVao: WebGLVertexArrayObject;
   private readonly floorBuffer: WebGLBuffer;
   private readonly soft: WebGLTexture;
+  private readonly picture: WebGLTexture;
   private mesh: LitMesh | null = null;
   private tree: CasterTree | null = null;
   private built = 0;
@@ -89,6 +94,7 @@ export class MeshRenderer extends LitPasses {
     super(gl, { defines: '#define MESH', ids: gl.R32UI, aux: gl.DEPTH_COMPONENT32F, attach: gl.DEPTH_ATTACHMENT });
     this.vis = program(gl, MESH_VS, MESH_FS, '#define MESH');
     this.soft = gl.createTexture()!;
+    this.picture = gl.createTexture()!;
     this.vao = gl.createVertexArray()!;
     this.buffer = gl.createBuffer()!;
     this.floorVao = gl.createVertexArray()!;
@@ -183,17 +189,31 @@ export class MeshRenderer extends LitPasses {
     this.parts.upload(table);
   }
 
+  private setPicture(view: MeshView): void {
+    const gl = this.gl, p = view.picture;
+    gl.activeTexture(gl.TEXTURE8);
+    gl.bindTexture(gl.TEXTURE_2D, this.picture);
+    const data = p ? new Uint8Array(p.data.buffer, p.data.byteOffset, p.data.byteLength) : new Uint8Array(4);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, p?.width ?? 1, p?.height ?? 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    for (const q of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, q, gl.LINEAR);
+    for (const q of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, q, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
   /** Draw into the whole of the canvas. */
-  render(view: MeshView): void {
+  render(asked: MeshView): void {
     if (!this.mesh) return;
-    const gl = this.gl, t0 = performance.now();
-    const { quality } = view;
+    const gl = this.gl, t0 = performance.now(), { retro } = asked;
+    const view = retro && !retro.smooth ? { ...asked, centre: true } : asked;
+    const quality = retro ? LIT_LEVELS[0]! : view.quality;
     const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight;
     this.claim();
     this.startTimer();
-    const w = Math.max(1, Math.round(W * quality.scale)), h = Math.max(1, Math.round(H * quality.scale));
+    // Never more pixels than the canvas has.
+    const scale = retro ? Math.min(1, retro.lines / H) : quality.scale;
+    const w = Math.max(1, Math.round(W * scale)), h = Math.max(1, Math.round(H * scale));
     this.draw(view, w, h, quality.div);
-    this.light(this.scene(view), quality, [0, 0, W, H], view.pattern);
+    this.light(this.scene(view), quality, [0, 0, W, H], view.pattern, !!retro);
     this.release();
     this.endTimer();
     this.stats.cpuMs = performance.now() - t0;
@@ -245,6 +265,7 @@ export class MeshRenderer extends LitPasses {
     this.stats.height = h;
     this.setCards(view);
     this.setFloor(view);
+    this.setPicture(view);
     this.ensureTargets(w, h, div);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.targets!.vis.fbo);
     gl.clearBufferuiv(gl.COLOR, 0, [0, 0, 0, 0]);
@@ -325,6 +346,10 @@ export class MeshRenderer extends LitPasses {
     const gl = this.gl, view = this.view!;
     this.bindCamera(u);
     this.bind(u.uSoft, 7, this.soft);
+    if (u.uPicture) {
+      this.bind(u.uPicture, 8, this.picture);
+      gl.uniform1i(u.uHasPicture!, view.picture ? 1 : 0);
+    }
     const s = view.scenery;
     // A scene's sky is flat, like the game's, to the horizon; its sea goes on until that is reached.
     if (u.uBackdrop) gl.uniform3fv(u.uBackdrop, (s ? [s.sky, s.sky, s.sky] : BACKDROP).flat().map(toLinear));
@@ -335,8 +360,10 @@ export class MeshRenderer extends LitPasses {
 
   protected override release(): void {
     const gl = this.gl;
-    gl.activeTexture(gl.TEXTURE7);
-    gl.bindTexture(gl.TEXTURE_2D, null);
+    for (const unit of [gl.TEXTURE8, gl.TEXTURE7]) {
+      gl.activeTexture(unit);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
     super.release();
   }
 
@@ -344,6 +371,7 @@ export class MeshRenderer extends LitPasses {
     super.dispose();
     const gl = this.gl;
     gl.deleteTexture(this.soft);
+    gl.deleteTexture(this.picture);
     for (const b of [this.buffer, this.floorBuffer]) gl.deleteBuffer(b);
     for (const v of [this.vao, this.floorVao]) gl.deleteVertexArray(v);
     gl.deleteProgram(this.vis.p);

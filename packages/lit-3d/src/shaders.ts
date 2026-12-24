@@ -514,6 +514,8 @@ uniform float uHighlight;
 uniform vec4 uPlanetLight; // a planet's day side over the game's colours; its night side
 out vec4 outColour;        // scene light, and the share of it that glows
 #ifdef MESH
+uniform sampler2D uPicture; // instead of the backdrop
+uniform bool uHasPicture;
 uniform vec3 uBackdrop[3]; // display light: overhead, at the horizon, underfoot
 uniform vec3 uFloor;       // where the floor starts to fade into the backdrop, where it is gone, how much it mirrors as water does (1) or not at all (0)
 uniform vec2 uFloorAt;     // its middle, x and z
@@ -679,6 +681,13 @@ vec3 bandLight(Part s, vec2 px, vec4 vis) {
 vec4 shade(Part s, vec2 px) {
   float e = s.albedo.w;
 #ifdef MESH
+  if (s.index == 0 && uHasPicture) {
+    // Its pixels are sharp but for the one screen pixel their edges cross.
+    vec2 size = vec2(textureSize(uPicture, 0)), step = size / vec2(uVisSize);
+    vec2 at = vec2(px.x, float(uVisSize.y) - px.y) * step, edge = floor(at + 0.5);
+    vec3 c = texture(uPicture, (edge + clamp((at - edge) / step, -0.5, 0.5)) / size).rgb;
+    return vec4(untoneExact(linearOf(c)), 0.0);
+  }
   if (s.index == 0) return vec4(untoneExact(backdrop(rayOf(viewOf(px)))), 0.0);
 #endif
   if (s.kind == 0 && e == 0.0) return vec4(untoneExact(s.shown.rgb), 0.0);
@@ -795,16 +804,24 @@ uniform sampler2D uGlowImage;
 uniform vec4 uView;       // the view's rectangle on the canvas
 uniform float uGlowAmount;
 uniform float uExposure;
+uniform bool uPixels;     // the image's pixels are shown as squares
 ${TONE}
 out vec4 outColour;
 void main() {
-  vec2 at = (gl_FragCoord.xy - uView.xy) / uView.zw;
-  vec3 c = texture(uImage, at).rgb + uGlowAmount * texture(uGlowImage, at).rgb;
+  vec2 at = (gl_FragCoord.xy - uView.xy) / uView.zw, around = at;
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  if (uPixels) {
+    // Sharp but for the one screen pixel that their edges cross, so that they all look the same size.
+    vec2 size = vec2(textureSize(uImage, 0)), step = size / uView.zw, q = at * size, edge = floor(q + 0.5);
+    at = (edge + clamp((q - edge) / step, -0.5, 0.5)) / size;
+    p = ivec2(floor(q));
+    around = (floor(q) + 0.5) / size;
+  }
+  vec3 c = texture(uImage, at).rgb + uGlowAmount * texture(uGlowImage, around).rgb;
   c = tone(c * uExposure);
   c = mix(12.92 * c, 1.055 * pow(max(c, 1e-9), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
   // A fixed ordered pattern under one display step: it hides bands, does not move, and leaves a
   // colour that is already a display value alone.
-  ivec2 p = ivec2(gl_FragCoord.xy);
   int d = 0;
   for (int i = 0; i < 3; i++) {
     int x = (p.x >> i) & 1, y = (p.y >> i) & 1;
