@@ -90,6 +90,8 @@ export interface Move extends TitleOnly {
   endFrame?: number;
   confidence: Confidence;
   source?: string;
+  /** From this tick of the move on, its button starts it again. (Minor 2.) */
+  again?: number;
 }
 
 export interface Throw extends TitleOnly {
@@ -110,11 +112,106 @@ export interface Attack extends TitleOnly {
   strength: number;
   /** Boxes of one move with the same group hit only once together. */
   hitGroup: number;
+  /** A hit throws the victim down. (Minor 2.) */
+  knockdown?: true;
+  /** A guarded hit still takes a part of the damage. (Minor 2.) */
+  chip?: true;
 }
 
 export interface Velocity {
   forward: number;
   up: number;
+}
+
+/** A held direction, towards or away from the opponent. */
+export const COMMAND_DIRECTIONS = ['forward', 'down-forward', 'down', 'down-back', 'back'] as const;
+export type CommandDirection = (typeof COMMAND_DIRECTIONS)[number];
+
+/**
+ * How the input of a special move is read. A button "counts" when it goes down, and, with `releaseCounts`, also when it
+ * comes up. All times are in ticks. `windows` is a table the source draws one value from, by chance, per step.
+ */
+export type SpecialCommand =
+  /**
+   * The directions one after another, each held alone, each within a drawn window of the one before; then a button
+   * that goes down or up, within `lastTicks` (absent = one more drawn window). `margins[strength]` = ticks of the last
+   * window that must be left.
+   */
+  | { kind: 'sequence'; steps: CommandDirection[]; windows: number[]; lastTicks?: number; margins: number[] }
+  /**
+   * `hold` held for `holdTicks`, let go, then within a drawn window `to` (with `exact`, that direction alone) and a
+   * button: at once if `atRelease`, else after that tick, within `buttonTicks` for the strongest button and
+   * `decayTicks` more for each weaker one. `buttonTicks` 0: a button counts only while the stick is at `to`.
+   */
+  | {
+      kind: 'charge'; hold: 'back' | 'down'; holdTicks: number; windows: number[]; to: 'forward' | 'up';
+      exact: boolean; atRelease: boolean; buttonTicks: number; decayTicks: number; releaseCounts: boolean;
+    }
+  /** One button `presses` times, never more than `gaps[strength]` ticks apart. */
+  | { kind: 'mash'; presses: number; gaps: number[] }
+  /** These buttons held at once. */
+  | { kind: 'together'; buttons: FighterButton[] };
+
+/** A thing a special move lets go of. Its pictures and boxes are a sheet of its own. */
+export interface ProjectileKind extends TitleOnly {
+  id: string;
+  /** The `arcade.sheet` of the projectile, relative to the fighter file. */
+  sheet: string;
+  /** Clip of that sheet shown while it flies; it loops or holds as the clip says. */
+  clip: string;
+  /** Hit values of the attack boxes of that sheet. */
+  attacks: Attack[];
+  /** Contacts, with a fighter or another projectile, after which it is gone. */
+  hits: number;
+}
+
+export interface Spawn {
+  /** Tick of the variant's track in which the projectile appears. */
+  tick: number;
+  projectile: string;
+  /** Place relative to the fighter's origin on the floor, in subpixels. */
+  forward: number;
+  up: number;
+  /** Added to the place on each later tick. */
+  velocity: Velocity;
+  /** Ticks it lasts. Absent = until it hits or leaves the screen. */
+  life?: number;
+  /**
+   * For a projectile that does not fly straight: its place in each tick of its life, relative to `forward` and `up`.
+   * `velocity` is then zero and `life` the length of the path.
+   */
+  path?: [number, number][];
+}
+
+/** One strength of a special move: what the fighter does, tick by tick. */
+export interface SpecialVariant extends TitleOnly {
+  button: FighterButton;
+  /** Clip id in the fighter's sheet; its frames last as long as `track`. */
+  clip: string;
+  /** Place after each tick, relative to the start, in subpixels: [forward, up]. `up` above 0 = off the ground. */
+  track: [number, number][];
+  /** While the command's button keeps being pressed at least every `gap` ticks, `to` jumps back to `from`. */
+  loop?: { from: number; to: number; gap: number };
+  spawn?: Spawn;
+}
+
+export interface Special extends TitleOnly {
+  id: string;
+  name?: string;
+  command: SpecialCommand;
+  /** Not while the fighter's own projectile is out. */
+  noProjectile?: true;
+  confidence: Confidence;
+  source?: string;
+  /** Earlier specials of the list win when two commands complete in one tick. */
+  variants: SpecialVariant[];
+}
+
+/** `special` may be started while `move` runs, from tick `ticks[0]` to `ticks[1]` of it, both included. */
+export interface Cancel {
+  move: string;
+  special: string;
+  ticks: [number, number];
 }
 
 export interface Jump extends TitleOnly {
@@ -155,6 +252,10 @@ export interface FighterVersion extends TitleOnly {
   moves: Move[];
   throws?: Throw[];
   attacks: Attack[];
+  /** (Minor 2.) */
+  specials?: Special[];
+  projectiles?: ProjectileKind[];
+  cancels?: Cancel[];
 }
 
 export interface ArcadeFighter extends Header<typeof FIGHTER_SCHEMA> {
@@ -202,7 +303,7 @@ function checkCommand(c: Checker, o: Record<string, unknown>, stance: string): v
 
 function checkVersion(c: Checker, v: unknown, strengths: number): void {
   const o = c.object(v);
-  c.keys(o, ['id', 'name', 'walk', 'jump', 'throwable', 'clips', 'moves', 'throws', 'attacks']);
+  c.keys(o, ['id', 'name', 'walk', 'jump', 'throwable', 'clips', 'moves', 'throws', 'attacks', 'specials', 'projectiles', 'cancels']);
   if (o.name !== undefined) c.text(o, 'name');
   c.at('walk', () => {
     const w = c.object(o.walk);
@@ -262,7 +363,8 @@ function checkVersion(c: Checker, v: unknown, strengths: number): void {
   const ids = new Set<string>();
   c.each(o, 'moves', (v) => {
     const m = c.object(v);
-    c.keys(m, ['id', 'stance', 'command', 'clip', 'endFrame', 'confidence', 'source']);
+    c.keys(m, ['id', 'stance', 'command', 'clip', 'endFrame', 'confidence', 'source', 'again']);
+    if (m.again !== undefined) c.integer(m, 'again', 1);
     c.unique(ids, c.text(m, 'id'));
     c.oneOf(m, 'confidence', CONFIDENCES);
     checkCommand(c, m, c.oneOf(m, 'stance', ['stand', 'crouch', 'jump']));
@@ -283,15 +385,137 @@ function checkVersion(c: Checker, v: unknown, strengths: number): void {
         c.integer(r, 'h', 0);
       });
     });
+  checkAttacks(c, o, strengths);
+  checkSpecials(c, o, ids, strengths);
+}
+
+function checkAttacks(c: Checker, o: Record<string, unknown>, strengths: number): void {
   const boxes = new Set<string>();
   c.each(o, 'attacks', (v) => {
     const a = c.object(v);
-    c.keys(a, ['box', 'damage', 'strength', 'hitGroup']);
+    c.keys(a, ['box', 'damage', 'strength', 'hitGroup', 'knockdown', 'chip']);
+    if (a.chip !== undefined && a.chip !== true) c.fail('"chip" must be true or absent');
     c.unique(boxes, String(c.integer(a, 'box', 0)));
     if (a.damage !== null) c.integer(a, 'damage', 0);
     c.integer(a, 'strength', 0, strengths - 1);
     c.integer(a, 'hitGroup', 0);
+    if (a.knockdown !== undefined && a.knockdown !== true) c.fail('"knockdown" must be true or absent');
   });
+}
+
+const isPath = (list: unknown[]): boolean =>
+  list.length > 0 && list.every((p) => Array.isArray(p) && p.length === 2 && p.every((n) => Number.isInteger(n)));
+
+const ticks = (c: Checker, o: Record<string, unknown>, key: string): void => {
+  const list = c.list(o, key);
+  if (list.length === 0 || list.some((v) => !Number.isInteger(v) || (v as number) < 0))
+    c.fail(`"${key}" must be a list of whole tick counts`);
+};
+
+function checkSpecialCommand(c: Checker, o: Record<string, unknown>, strengths: number): void {
+  c.at('command', () => {
+    const m = c.object(o.command);
+    const kind = c.oneOf(m, 'kind', ['sequence', 'charge', 'mash', 'together']);
+    if (kind === 'sequence') {
+      c.keys(m, ['kind', 'steps', 'windows', 'lastTicks', 'margins']);
+      const steps = c.list(m, 'steps');
+      if (steps.length === 0 || steps.some((s) => !COMMAND_DIRECTIONS.includes(s as CommandDirection)))
+        c.fail('"steps" must be directions');
+      ticks(c, m, 'windows');
+      if (m.lastTicks !== undefined) c.integer(m, 'lastTicks', 1);
+      c.integers(m, 'margins', strengths, 0, 255);
+    } else if (kind === 'charge') {
+      c.keys(m, [
+        'kind', 'hold', 'holdTicks', 'windows', 'to', 'exact', 'atRelease', 'buttonTicks', 'decayTicks',
+        'releaseCounts',
+      ]);
+      c.oneOf(m, 'hold', ['back', 'down']);
+      c.oneOf(m, 'to', ['forward', 'up']);
+      c.integer(m, 'holdTicks', 1);
+      ticks(c, m, 'windows');
+      c.integer(m, 'buttonTicks', 0);
+      c.integer(m, 'decayTicks', 0);
+      for (const k of ['exact', 'atRelease', 'releaseCounts'])
+        if (typeof m[k] !== 'boolean') c.fail(`"${k}" must be true or false`);
+    } else if (kind === 'mash') {
+      c.keys(m, ['kind', 'presses', 'gaps']);
+      c.integer(m, 'presses', 1);
+      c.integers(m, 'gaps', strengths, 1, 255);
+    } else {
+      c.keys(m, ['kind', 'buttons']);
+      const buttons = c.list(m, 'buttons');
+      if (buttons.length < 2 || buttons.some((b) => !FIGHTER_BUTTONS.includes(b as FighterButton)))
+        c.fail('"buttons" must be two buttons or more');
+    }
+  });
+}
+
+function checkSpecials(c: Checker, o: Record<string, unknown>, moves: Set<string>, strengths: number): void {
+  const projectiles = new Set<string>();
+  if (o.projectiles !== undefined)
+    c.each(o, 'projectiles', (v) => {
+      const p = c.object(v);
+      c.keys(p, ['id', 'sheet', 'clip', 'attacks', 'hits']);
+      c.unique(projectiles, c.text(p, 'id'));
+      c.path(p, 'sheet');
+      c.text(p, 'clip');
+      c.integer(p, 'hits', 1);
+      checkAttacks(c, p, strengths);
+    });
+  const specials = new Set<string>();
+  if (o.specials !== undefined)
+    c.each(o, 'specials', (v) => {
+      const s = c.object(v);
+      c.keys(s, ['id', 'name', 'command', 'noProjectile', 'confidence', 'source', 'variants']);
+      c.unique(specials, c.text(s, 'id'));
+      if (s.name !== undefined) c.text(s, 'name');
+      if (s.source !== undefined) c.text(s, 'source');
+      c.oneOf(s, 'confidence', CONFIDENCES);
+      if (s.noProjectile !== undefined && s.noProjectile !== true) c.fail('"noProjectile" must be true or absent');
+      checkSpecialCommand(c, s, strengths);
+      const buttons = new Set<string>();
+      c.each(s, 'variants', (v) => {
+        const x = c.object(v);
+        c.keys(x, ['button', 'clip', 'track', 'loop', 'spawn']);
+        c.unique(buttons, c.oneOf(x, 'button', FIGHTER_BUTTONS));
+        c.text(x, 'clip');
+        const track = c.list(x, 'track');
+        if (!isPath(track)) c.fail('"track" must be a list of [forward, up]');
+        if (x.loop !== undefined)
+          c.at('loop', () => {
+            const l = c.object(x.loop);
+            c.keys(l, ['from', 'to', 'gap']);
+            const from = c.integer(l, 'from', 0, track.length - 1);
+            c.integer(l, 'to', from + 1, track.length);
+            c.integer(l, 'gap', 1);
+          });
+        if (x.spawn !== undefined)
+          c.at('spawn', () => {
+            const w = c.object(x.spawn);
+            c.keys(w, ['tick', 'projectile', 'forward', 'up', 'velocity', 'life', 'path']);
+            if (w.path !== undefined && (!isPath(c.list(w, 'path')) || c.list(w, 'path').length !== w.life))
+              c.fail('"path" must be a list of [forward, up] as long as "life"');
+            c.integer(w, 'tick', 0, track.length - 1);
+            c.integer(w, 'forward');
+            c.integer(w, 'up');
+            checkVelocity(c, w, 'velocity');
+            if (w.life !== undefined) c.integer(w, 'life', 1);
+            const name = c.text(w, 'projectile');
+            if (!projectiles.has(name)) c.fail(`no projectile "${name}"`);
+          });
+      });
+      if (buttons.size === 0) c.fail('"variants" must have at least one entry');
+    });
+  if (o.cancels !== undefined)
+    c.each(o, 'cancels', (v) => {
+      const x = c.object(v);
+      c.keys(x, ['move', 'special', 'ticks']);
+      if (!moves.has(c.text(x, 'move'))) c.fail('"move" names no move');
+      if (!specials.has(c.text(x, 'special'))) c.fail('"special" names no special');
+      c.integers(x, 'ticks', 2, 0, 0xffff);
+      const pair = x.ticks as number[];
+      if (pair[1]! < pair[0]!) c.fail('"ticks" must be [from, to]');
+    });
 }
 
 /** Checks a parsed `arcade.fighter` file and returns it typed. */
@@ -352,6 +576,9 @@ export function matchFighter(
       ...v.clips.map((c): [string, NamedClip] => [`clip "${c.name}"`, c]),
       ...v.moves.map((m): [string, Move] => [`move "${m.id}"`, m]),
       ...(v.throws ?? []).map((t): [string, Throw] => [`throw "${t.command.button}"`, t]),
+      ...(v.specials ?? []).flatMap((x) =>
+        x.variants.map((w): [string, SpecialVariant] => [`special "${x.id}" ${w.button}`, w]),
+      ),
     ];
     for (const [what, use] of uses) {
       const clip = clips.get(use.clip);
@@ -363,11 +590,33 @@ export function matchFighter(
     const attacks = new Set(v.attacks.map((a) => a.box));
     for (const b of attacks)
       if (s.boxes?.[b]?.kind !== 'attack') fail(`${v.id}: box ${b} is no attack box of the sheet`);
-    for (const m of v.moves)
-      for (const frame of clips.get(m.clip)!.frames)
+    const shows: [string, string][] = [
+      ...v.moves.map((m): [string, string] => [`move "${m.id}"`, m.clip]),
+      ...(v.specials ?? []).flatMap((x) =>
+        x.variants.map((w): [string, string] => [`special "${x.id}" ${w.button}`, w.clip]),
+      ),
+    ];
+    for (const [what, clip] of shows)
+      for (const frame of clips.get(clip)!.frames)
         for (const b of frame.boxes ?? [])
           if (s.boxes![b]!.kind === 'attack' && !attacks.has(b))
-            fail(`${v.id}: move "${m.id}" shows attack box ${b}, which has no hit values`);
+            fail(`${v.id}: ${what} shows attack box ${b}, which has no hit values`);
   }
   return { fighter: f, sheet: s };
+}
+
+/** Checks that a projectile of a fighter file and its sheet belong together. */
+export function matchProjectile(kind: ProjectileKind, sheet: unknown): ArcadeSheet {
+  const s = validateSheet(sheet);
+  const fail = (what: string): never => {
+    throw new Error(`projectile ${kind.id} with sheet ${s.slug}: ${what}`);
+  };
+  const clip = s.clips.find((c) => c.id === kind.clip);
+  if (!clip || clip.frames.length === 0) fail(`no clip "${kind.clip}" with frames`);
+  const attacks = new Set(kind.attacks.map((a) => a.box));
+  for (const b of attacks) if (s.boxes?.[b]?.kind !== 'attack') fail(`box ${b} is no attack box of the sheet`);
+  for (const frame of clip!.frames)
+    for (const b of frame.boxes ?? [])
+      if (s.boxes![b]!.kind === 'attack' && !attacks.has(b)) fail(`attack box ${b} has no hit values`);
+  return s;
 }
