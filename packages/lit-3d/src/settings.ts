@@ -34,6 +34,9 @@ export interface LitSettings {
   planet: PlanetShading;
   /** Mesh front end: what a model stands on. */
   floor: 'off' | 'ground' | 'water';
+  /** Water, a scene's sea too: height of its waves, and how much it mirrors. */
+  waves: number;
+  reflections: number;
   quality: LitQualityChoice;
 }
 
@@ -41,7 +44,7 @@ export const DEFAULT_SETTINGS: Readonly<LitSettings> = {
   sun: 1, sunTurn: 0, sunLift: 0, softness: 1, warmth: 0,
   shadows: true, shadowDarkness: 1, contact: 1, contactReach: 1,
   sky: 1, bounce: 1, engines: 1, glow: 1, highlights: 1, exposure: 0,
-  planet: 'bands', floor: 'ground', quality: 'auto',
+  planet: 'bands', floor: 'ground', waves: 1, reflections: 1, quality: 'auto',
 };
 
 type Key<T> = { [K in keyof LitSettings]: LitSettings[K] extends T ? K : never }[keyof LitSettings];
@@ -69,6 +72,8 @@ export const RANGES: Readonly<Record<NumberKey, Range>> = {
   glow: { min: 0, max: 3, step: 0.05 },
   highlights: { min: 0, max: 5, step: 0.05 },
   exposure: { min: -2, max: 2, step: 0.1 },
+  waves: { min: 0, max: 3, step: 0.05 },
+  reflections: { min: 0, max: 2, step: 0.05 },
 };
 
 export const CHOICES: { readonly [K in ChoiceKey]: readonly (readonly [LitSettings[K], string])[] } = {
@@ -150,6 +155,8 @@ export function lookOf(s: LitSettings): LitLook {
     shadow: s.shadows ? s.shadowDarkness : 0,
     occlusion: s.contact,
     highlight: s.highlights,
+    waves: d.waves * s.waves,
+    mirror: d.mirror * s.reflections,
     exposure: 2 ** s.exposure,
     planet: s.planet,
   };

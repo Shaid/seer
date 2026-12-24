@@ -50,12 +50,16 @@ const GROUPS: readonly { title: string; rows: readonly Row[] }[] = [
   { title: 'Picture', rows: [
     { key: 'planet', label: 'Planet shading' },
     { key: 'floor', label: 'Floor', hint: 'What the model stands on, at its lowest point; it catches the shadows' },
+    { key: 'waves', label: 'Waves', show: percent, hint: 'Height of the waves on the water' },
+    { key: 'reflections', label: 'Reflections', show: percent, hint: 'How much the water mirrors' },
     { key: 'quality', label: 'Quality', hint: 'Rays and resolution; automatic keeps the picture moving smoothly' },
   ] },
 ];
 
 /** Settings that say nothing about a mesh, which has no planet bodies or engine lights. */
 export const NOT_FOR_MESHES: readonly string[] = ['planet', 'engines'];
+/** Settings that need water to show. */
+export const FOR_WATER: readonly string[] = ['waves', 'reflections'];
 
 const CSS = `
 .lit-panel { box-sizing:border-box; width:320px; flex:none; overflow:auto; overscroll-behavior:contain; padding:10px 12px 14px; background:#181818; color:#ccc; font:12px/1.3 system-ui,sans-serif; border-left:1px solid #333; }

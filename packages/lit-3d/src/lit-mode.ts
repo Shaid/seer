@@ -3,7 +3,7 @@
  * remembered settings beside the model. The host gives a button and places `element`.
  */
 import type { MeshSession } from '@seer-project/engine-3d';
-import { DEFAULT_STORE, LightingPanel, NOT_FOR_MESHES, storedSettings } from './panel.js';
+import { DEFAULT_STORE, LightingPanel, FOR_WATER, NOT_FOR_MESHES, storedSettings } from './panel.js';
 import { LitPath, litProblem, type LitSubject } from './lit-path.js';
 import { LIT_SCHEMA } from './settings.js';
 
@@ -50,13 +50,15 @@ export class LitMode {
         const settings = storedSettings(this.store, LIT_SCHEMA);
         this.path = new LitPath(this.session.viewport.renderer);
         this.path.setSettings(settings);
-        this.panel = new LightingPanel(settings, (s) => this.path?.setSettings(s), () => this.show(false), { store: this.store });
+        this.panel = new LightingPanel(settings, (s) => {
+          this.path?.setSettings(s);
+          this.applicable();
+        }, () => this.show(false), { store: this.store });
         this.element.append(this.panel.element);
         this.session.viewport.setRenderPath(this.path);
       }
       this.path.setSubject(subject);
-      const scene = this.path.scenery !== null;
-      this.panel?.showOnly((key) => !NOT_FOR_MESHES.includes(key) && !(scene && key === 'floor'));
+      this.applicable();
     } catch (e) {
       this.stop();
       this.problem = e instanceof Error ? e.message : String(e);
@@ -72,6 +74,13 @@ export class LitMode {
     const { camera, controls } = this.session.viewport;
     this.path?.frame(camera, controls.target);
     if (this.path) controls.update();
+  }
+
+  /** Show the settings that do something here. */
+  private applicable(): void {
+    if (!this.path) return;
+    const scene = this.path.scenery !== null, water = scene || this.path.floor === 'water';
+    this.panel?.showOnly((key) => !NOT_FOR_MESHES.includes(key) && !(scene && key === 'floor') && (water || !FOR_WATER.includes(key)));
   }
 
   /** Back to three.js's own drawing. */

@@ -62,6 +62,8 @@ export interface LitMesh {
   casters: Float32Array;
   /** Per caster, the number of the face it belongs to (the table's texel 4). */
   faces: Float32Array;
+  /** Per caster, its part. */
+  casterParts: Float32Array;
   /** Whether the floor is the model's own sea. */
   sea: boolean;
   /** Triangles and parts of the cards, for `turnCards`; they are at rest here, with their x axis to the right. */
@@ -341,11 +343,12 @@ export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
     for (let k = 0; k < 3; k++) vertices[v++] = moved ? from[at + k]! : (from[at + k]! - centre[k]!) * scale;
     vertices[v++] = part;
   };
-  const casters = new Float32Array(order.length * 9), faces = new Float32Array(order.length);
+  const casters = new Float32Array(order.length * 9), faces = new Float32Array(order.length), casterParts = new Float32Array(order.length);
   order.forEach((t, i) => {
     for (let k = 0; k < 3; k++) put(P, t * 9 + k * 3, m.oneSided[t] ? -partOf[t]! : partOf[t]!, true);
     casters.set(P.subarray(t * 9, t * 9 + 9), i * 9);
     faces[i] = isSoft[t] ? planeCount + t + 1 : planeOf[t]! + 1;
+    casterParts[i] = partOf[t]!;
   });
   for (let i = 0; i < lineCount; i++) for (let k = 0; k < 2; k++) put(m.lines, i * 6 + k * 3, linePart[i]!, false);
   for (let i = 0; i < pointCount; i++) put(m.points, i * 3, pointPart[i]!, false);
@@ -362,7 +365,7 @@ export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
 
   return {
     sea: sea !== null, cards,
-    centre, scale, lowest, table, parts, soft, vertices, casters, faces,
+    centre, scale, lowest, table, parts, soft, vertices, casters, faces, casterParts,
     counts: { triangles: order.length, lines: lineCount, points: pointCount },
     report: { triangles: order.length, planes: planeCount, soft: softCount, dropped: total - order.length },
   };

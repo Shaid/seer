@@ -254,6 +254,31 @@ bool occluded(vec3 o, vec3 d, float tMax) {
   }
   return false;
 }
+#ifdef MESH
+/** The nearest triangle on a ray, or -1; tMax becomes the distance to it. */
+int nearestHit(vec3 o, vec3 d, inout float tMax) {
+  vec3 dd = mix(d, vec3(1e-12), lessThan(abs(d), vec3(1e-12)));
+  vec3 inv = 1.0 / dd;
+  int i = 0, found = -1;
+  for (int guard = 0; guard < 65536 && i < uNodeCount; guard++) {
+    ivec2 at = ivec2(i % ${NODES_PER_ROW} * 2, i / ${NODES_PER_ROW});
+    vec4 lo = texelFetch(uNodes, at, 0), hi = texelFetch(uNodes, at + ivec2(1, 0), 0);
+    vec3 p = (lo.xyz - o) * inv, q = (hi.xyz - o) * inv, a = min(p, q), b = max(p, q);
+    float near = max(max(a.x, a.y), max(a.z, 0.0)), far = min(min(b.x, b.y), min(b.z, tMax));
+    if (near > far * 1.00001 + 1e-9) { i = max(int(lo.w), i + 1); continue; }
+    if (hi.w < 0.0) { i++; continue; }
+    int leaf = int(hi.w), k = leaf >> 3, end = k + (leaf & 7);
+    for (; k < end; k++) if (triHit(k, o, d, tMax)) {
+      ivec2 t = ivec2(k % ${TRIS_PER_ROW} * 3, k / ${TRIS_PER_ROW});
+      vec3 v = texelFetch(uTris, t, 0).xyz, n = cross(texelFetch(uTris, t + ivec2(1, 0), 0).xyz, texelFetch(uTris, t + ivec2(2, 0), 0).xyz);
+      tMax = dot(v - o, n) / dot(d, n);
+      found = k;
+    }
+    i = max(int(lo.w), i + 1);
+  }
+  return found;
+}
+#endif
 /**
  * Start a ray clear of its own surface: by a fraction of a pixel's width there, so by nothing visible.
  * A bent outline is drawn as a plane but casts as it is, and so do its neighbours: start above it all.
@@ -492,10 +517,84 @@ out vec4 outColour;        // scene light, and the share of it that glows
 uniform vec3 uBackdrop[3]; // display light: overhead, at the horizon, underfoot
 uniform vec3 uFloor;       // where the floor starts to fade into the backdrop, where it is gone, how much it mirrors as water does (1) or not at all (0)
 uniform vec2 uFloorAt;     // its middle, x and z
+uniform vec3 uWaves;       // the longest one's length, their height (1 as designed), the longest one's phase
 vec3 backdrop(vec3 d) {
   float y = normalize(d).y;
   vec3 c = y > 0.0 ? mix(uBackdrop[1], uBackdrop[0], smoothstep(0.0, 0.8, y)) : mix(uBackdrop[1], uBackdrop[2], smoothstep(0.0, 0.5, -y));
   return c;
+}
+
+/**
+ * The slope of the water at a point, and in z the variance of the slopes too fine to show there. Fourteen waves, each
+ * shorter than the last and running its own way about the wind (evenly turned they weave a cloth), with sharp crests, each pushing the next along. A wave fades out as
+ * the pixel, whose sides on the water are dx and dy, comes to span it, so the distance does not shimmer.
+ */
+vec3 waterSlope(vec2 at, vec2 dx, vec2 dy) {
+  vec2 slope = vec2(0.0);
+  float lost = 0.0, k = 6.2831853 / uWaves.x, steep = 0.084 * uWaves.y;
+  float first = k;
+  for (int i = 0; i < 14; i++) {
+    float turn = fract(float(i) * 0.7548777 + 0.31) - 0.5, angle = 0.6 + turn * (1.7 + 0.12 * float(i));
+    vec2 d = vec2(cos(angle), sin(angle));
+    float x = k * dot(at, d) - uWaves.z * sqrt(k / first) + float(i * i) * 1.7;
+    float ax = k * dot(dx, d), ay = k * dot(dy, d);
+    float kept = exp(-0.35 * (ax * ax + ay * ay));
+    float s = exp(sin(x) - 1.0) * cos(x) * steep * kept * 1.6;
+    slope += d * s;
+    at -= d * s * 0.9 / k;
+    lost += steep * steep * 0.35 * (1.0 - kept * kept);
+    k *= 1.29 + 0.11 * fract(float(i) * 0.569);
+    steep *= 0.955;
+  }
+  return vec3(slope, lost);
+}
+
+/** What a ray off the water meets: the model, lit as it is but without its fine shading, or the sky. */
+vec3 mirrored(vec3 o, vec3 r) {
+  float far = 1e30;
+  int k = nearestHit(o, r, far);
+  if (k < 0) return untoneExact(backdrop(r));
+  ivec2 t = ivec2(k % ${TRIS_PER_ROW} * 3, k / ${TRIS_PER_ROW});
+  vec4 e1 = texelFetch(uTris, t + ivec2(1, 0), 0);
+  vec3 n = normalize(cross(e1.xyz, texelFetch(uTris, t + ivec2(2, 0), 0).xyz));
+  if (dot(n, r) > 0.0) n = -n;
+  Part s = partAt(uint(e1.w + 0.5));
+  float up = 0.5 + 0.5 * dot(n, normalize(uSun + vec3(0.0, 0.7, 0.0))), facing = dot(n, uSun), sun = 0.0;
+  if (facing > 0.0) {
+    gOwn = texelFetch(uTris, t, 0).w;
+    sun = occluded(o + r * far + n * 1e-5, uSun, 1e30) ? 1.0 - uShadow : 1.0;
+  }
+  vec3 light = s.shown.rgb * (uSunColour * sun * max(facing, 0.0) + mix(uBounce, uSky, up));
+  return mix(light, untone(s.shown.rgb) * (1.0 + uGlow), s.albedo.w);
+}
+
+/** Water: its own colour under the waves' light, what it mirrors, and the sun's glitter. */
+vec3 water(Part s, Hit h, vec2 px, vec3 below, float open) {
+  vec3 v = normalize(-h.p), n = h.n;
+  float lost = 0.0;
+  if (uWaves.y > 0.0) {
+    vec3 w = waterSlope(h.p.xz + uEye.xz, hitOf(s, px + vec2(1.0, 0.0)).p.xz - h.p.xz, hitOf(s, px + vec2(0.0, 1.0)).p.xz - h.p.xz);
+    lost = w.z;
+    // Of slopes too fine to see, those that lean towards the eye fill more of the view.
+    vec2 lean = v.xz * sqrt(lost) * 0.8;
+    n = normalize(vec3(-w.x + lean.x, 1.0, -w.y + lean.y));
+    below *= clamp(1.0 + 2.2 * (dot(n, uSun) - uSun.y), 0.4, 1.8);
+  }
+  float nv = max(dot(v, n), 0.02);
+  // The mirror image breaks up less than the light does, or nothing in it could be made out.
+  vec3 r = reflect(-v, normalize(mix(h.n, n, 0.36)));
+  r.y = max(r.y, 0.004);
+  r = normalize(r);
+  float f = 0.2 + 0.8 * pow(1.0 - nv, 4.0) / (1.0 + 4.0 * sqrt(lost));
+  gOwn = s.face;
+  vec3 light = mix(below, mirrored(startOf(h, s.bend), r), min(f * uFloor.z, 1.0));
+  if (uWaves.y > 0.0) {
+    float nh = max(dot(n, normalize(v + uSun)), 0.0), a2 = 0.0015 + 1.1 * lost, d = nh * nh * (a2 - 1.0) + 1.0;
+    float glint = uFloor.z * uHighlight * open * 0.02 * a2 / (d * d) / max(nv, 0.15);
+    // White, whatever the sea's colour: the brightest of it is past what a screen shows.
+    light += vec3(dot(uSunColour, vec3(0.333))) * vec3(1.0, 1.0, 1.02) * 1.6 * glint / (1.0 + glint);
+  }
+  return light;
 }
 #endif
 
@@ -586,10 +685,12 @@ vec4 shade(Part s, vec2 px) {
   vec3 shown = untone(s.shown.rgb);
   if (s.kind == 0) return vec4(shown * (1.0 + e * uGlow), e);
   vec3 light = vec3(0.0);
+  float open = 1.0;
   if (e < 1.0) {
     Hit h = hitOf(s, px);
     vec4 vis = eased(s, visibility(s, h, px));
     vec3 v = normalize(-h.p), albedo = s.albedo.rgb;
+    open = vis.x;
 #ifdef MESH
     albedo *= gTint;
 #endif
@@ -617,14 +718,7 @@ vec4 shade(Part s, vec2 px) {
     vec3 D = rayOf(viewOf(px));
     Hit h = hitOf(s, px);
     vec3 back = untoneExact(backdrop(D));
-    if (uFloor.z > 0.0) {
-      // Still water: the sky and the dark shape of the model in it, more the flatter one looks.
-      vec3 v = normalize(-h.p), r = reflect(-v, h.n);
-      float f = 0.03 + 0.97 * pow(1.0 - max(dot(v, h.n), 0.0), 5.0);
-      gOwn = s.face;
-      vec3 seen = untoneExact(backdrop(r)) * (occluded(startOf(h, s.bend), r, 1e30) ? 0.25 : 1.0);
-      light = mix(light, seen, f * uFloor.z);
-    }
+    if (h.ok && (uFloor.z > 0.0 || uWaves.y > 0.0)) light = water(s, h, px, light, open);
     float away = length(h.p.xz + uEye.xz - uFloorAt);
     return vec4(h.ok ? mix(light, back, smoothstep(uFloor.x, uFloor.y, away)) : back, 0.0);
   }

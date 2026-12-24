@@ -45,6 +45,12 @@ It draws only when the picture would change: while the camera moves, at a qualit
 then once more, better, at rest. For a subject with parts that move, give `moving`: while it returns true, the
 model is read again for every picture. A scene (one with its own sky and sea) keeps the scale it had at first.
 
+### Water
+
+The water floor, and a scene's sea, have waves and mirror the model in its own colours. The waves are a sum of 14 travelling
+sine waves that tilt the surface's normal; the surface itself stays flat. They stand still unless the subject has
+`time` (seconds), so that an idle picture still costs nothing. The panel's Waves and Reflections turn both down to none.
+
 ## What a model file can say
 
 | In the file | Effect |

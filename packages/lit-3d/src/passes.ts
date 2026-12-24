@@ -40,6 +40,9 @@ export interface LitLook {
   occlusion: number;
   /** Strength of highlights. */
   highlight: number;
+  /** Mesh front end, water: height of its waves (0: flat), and how much it mirrors. */
+  waves: number;
+  mirror: number;
   /** On everything in the view, before the tone curve. */
   exposure: number;
   planet: PlanetShading;
@@ -66,6 +69,8 @@ export const DEFAULT_LOOK: LitLook = {
   shadow: 1,
   occlusion: 1,
   highlight: 1,
+  waves: 1,
+  mirror: 1,
   exposure: 1,
   planet: 'bands',
 };

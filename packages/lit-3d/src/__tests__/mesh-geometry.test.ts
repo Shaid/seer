@@ -36,6 +36,12 @@ describe('buildLitMesh', () => {
     }
   });
 
+  it('tells the caster tree which part each triangle is', () => {
+    const m = buildLitMesh(input([...square(10, 0), ...square(1, 0, { colour: red }), ...square(3, 5, { colour: blue })]));
+    const tree = buildTree(m.casters, m.faces, m.casterParts);
+    for (let k = 0; k < tree.triCount; k++) expect(tree.tris[k * 12 + 7]).toBe(partOf(m, tree.order[k]!));
+  });
+
   it('keeps a scale it is given when something has moved away', () => {
     const at = (x: number) => input([...square(10, 0), ...square(1, 5, { colour: red }).map((t) => ({ ...t, at: t.at.map(([a, b, c]) => [a + x, b, c]) as [P, P, P] }))]);
     const first = buildLitMesh(at(0)), moved = buildLitMesh({ ...at(50), frame: first });

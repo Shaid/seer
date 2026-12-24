@@ -36,6 +36,8 @@ export interface MeshView {
   /** Instead of the neutral backdrop and the floor of `floor`: a scene's own flat sky, and its sea; sRGB. */
   scenery?: { sky: Vec3; sea: Vec3 } | null;
   quality: LitQuality;
+  /** Seconds, for the waves. */
+  time?: number;
   /** Checks only: one sample at the pixel centre. */
   centre?: boolean;
   /** Checks only: moves the shadow rays' pattern. */
@@ -51,7 +53,12 @@ const FLOOR_FADE = [1.2, 3.8] as const;
 /** In a scene, whose model is a whole landscape: contact shading's reach, how far the sea goes, and how much it mirrors. */
 const SCENE_REACH = 0.05;
 const SEA = 600;
-const SEA_MIRROR = 0.3;
+const SEA_MIRROR = 0.75;
+/** Of the model's radius: the longest wave, on a scene's sea and on a model's floor of water. */
+const SEA_WAVE = 0.012;
+const FLOOR_WAVE = 0.3;
+/** Seconds the longest wave takes to pass. */
+const WAVE_PERIOD = 3.2;
 /** sRGB. Middling greys, so that neither a black hull nor a white one is lost against them. */
 const BACKDROP = [[0.36, 0.41, 0.48], [0.6, 0.63, 0.66], [0.5, 0.51, 0.53]] as const;
 /** Light from all round, over `DEFAULT_LOOK`: a room has more of it than space. */
@@ -107,11 +114,11 @@ export class MeshRenderer extends LitPasses {
     const last = this.tree;
     let refitted = false;
     if (last && this.mesh && sameFaces(this.mesh, mesh) && last.triCount * 9 === mesh.casters.length) {
-      refitTree(last, mesh.casters, mesh.faces);
+      refitTree(last, mesh.casters, mesh.faces, mesh.casterParts);
       refitted = last.cost < this.built * 1.25;
     }
     if (!refitted) {
-      this.tree = buildTree(mesh.casters, mesh.faces);
+      this.tree = buildTree(mesh.casters, mesh.faces, mesh.casterParts);
       this.built = this.tree.cost;
     }
     this.stats.treeMs = performance.now() - t0;
@@ -321,7 +328,8 @@ export class MeshRenderer extends LitPasses {
     const s = view.scenery;
     // A scene's sky is flat, like the game's, to the horizon; its sea goes on until that is reached.
     if (u.uBackdrop) gl.uniform3fv(u.uBackdrop, (s ? [s.sky, s.sky, s.sky] : BACKDROP).flat().map(toLinear));
-    if (u.uFloor) gl.uniform3f(u.uFloor, s ? SEA * 0.98 : FLOOR_FADE[0], s ? SEA : FLOOR_FADE[1], s ? SEA_MIRROR : view.floor === 'water' ? 1 : 0);
+    if (u.uFloor) gl.uniform3f(u.uFloor, s ? SEA * 0.98 : FLOOR_FADE[0], s ? SEA : FLOOR_FADE[1], (s ? SEA_MIRROR : view.floor === 'water' ? 1 : 0) * view.look.mirror);
+    if (u.uWaves) gl.uniform3f(u.uWaves, s ? SEA_WAVE : FLOOR_WAVE, s || view.floor === 'water' ? view.look.waves : 0, ((view.time ?? 0) * 2 * Math.PI) / WAVE_PERIOD);
     if (u.uFloorAt) gl.uniform2f(u.uFloorAt, 0, 0);
   }
 

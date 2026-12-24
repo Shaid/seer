@@ -40,9 +40,10 @@ const halfArea = (x: number, y: number, z: number): number => x * y + y * z + z 
 
 /**
  * Build the tree with binned surface-area splits. Triangles with no area or non-finite corners are
- * left out. `faces`: per triangle, the number of its face, from 1.
+ * left out. `faces`: per triangle, the number of its face, from 1. `parts`: per triangle, its part number, for
+ * rays that ask what they hit.
  */
-export function buildTree(casters: Float32Array, faces?: Float32Array): CasterTree {
+export function buildTree(casters: Float32Array, faces?: Float32Array, parts?: Float32Array): CasterTree {
   const total = Math.floor(casters.length / 9);
   const order = new Uint32Array(total);
   // Per caster: box min, box max, and twice the centre.
@@ -175,17 +176,18 @@ export function buildTree(casters: Float32Array, faces?: Float32Array): CasterTr
     order: order.subarray(0, n),
     cost: 0,
   };
-  writeTris(tree, casters, faces);
+  writeTris(tree, casters, faces, parts);
   tree.cost = costOf(tree);
   return tree;
 }
 
-function writeTris(tree: CasterTree, casters: Float32Array, faces?: Float32Array): void {
+function writeTris(tree: CasterTree, casters: Float32Array, faces?: Float32Array, parts?: Float32Array): void {
   const { tris, order } = tree;
   for (let k = 0; k < tree.triCount; k++) {
     const o = order[k]! * 9;
     const t = k * TRI_FLOATS;
     tris[t + 3] = faces?.[order[k]!] ?? 0;
+    if (parts) tris[t + 7] = parts[order[k]!]!;
     for (let a = 0; a < 3; a++) {
       const p = casters[o + a]!;
       tris[t + a] = p;
@@ -212,8 +214,8 @@ function costOf(tree: CasterTree): number {
  * Move the tree to new corner positions of the same casters (a blend between two frames), keeping
  * its shape: about a tenth of the work of building. The caller rebuilds when `cost` has grown.
  */
-export function refitTree(tree: CasterTree, casters: Float32Array, faces?: Float32Array): void {
-  writeTris(tree, casters, faces);
+export function refitTree(tree: CasterTree, casters: Float32Array, faces?: Float32Array, parts?: Float32Array): void {
+  writeTris(tree, casters, faces, parts);
   const { nodes, order } = tree;
   // Children follow their parent, so backwards is bottom-up.
   for (let i = tree.nodeCount - 1; i >= 0; i--) {
