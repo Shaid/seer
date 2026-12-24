@@ -107,6 +107,8 @@ Hit hitOf(Part s, vec2 px) {
   gTint = vec3(1.0);
   if (s.kind == ${KIND_FLAT} || s.kind == ${KIND_SOFT} || s.kind == ${KIND_FLOOR}) {
     float across = dot(s.a.xyz, D);
+    // Along the plane there is no hit; a very far one instead keeps what is measured from it finite.
+    if (abs(across) < 1e-9) across = 1e-9;
     h.n = across > 0.0 ? -s.a.xyz : s.a.xyz;
     t = (s.b.w - dot(s.a.xyz, uEye)) / across;
     h.p = t * D;
@@ -727,9 +729,10 @@ vec4 shade(Part s, vec2 px) {
     vec3 D = rayOf(viewOf(px));
     Hit h = hitOf(s, px);
     vec3 back = untoneExact(backdrop(D));
-    if (h.ok && (uFloor.z > 0.0 || uWaves.y > 0.0)) light = water(s, h, px, light, open);
     float away = length(h.p.xz + uEye.xz - uFloorAt);
-    return vec4(h.ok ? mix(light, back, smoothstep(uFloor.x, uFloor.y, away)) : back, 0.0);
+    if (!h.ok || away >= uFloor.y) return vec4(back, 0.0);
+    if (uFloor.z > 0.0 || uWaves.y > 0.0) light = water(s, h, px, light, open);
+    return vec4(mix(light, back, smoothstep(uFloor.x, uFloor.y, away)), 0.0);
   }
 #endif
   return vec4(mix(light, shown * (1.0 + uGlow), e), e);
@@ -750,12 +753,14 @@ void main() {
     float n = 0.0;
     for (int j = i; j < count; j++) if (ids[j] == ids[i]) { at += sampleOffset(j); n += 1.0; }
     vec4 c = shade(partAt(ids[i]), gl_FragCoord.xy + at / n);
+    // The glow would spread one bad pixel over the whole picture.
+    if (any(isnan(c)) || any(isinf(c))) continue;
     // Averaged as they will look, not as light, or a bright part would eat its neighbour's edge.
     float w = n / (1.0 + max(c.r, max(c.g, c.b)));
     sum += c * w;
     total += w;
   }
-  outColour = sum / total;
+  outColour = total > 0.0 ? sum / total : vec4(0.0);
 }`;
 
 /** Glow: the first step down keeps only the light of glowing parts. */
