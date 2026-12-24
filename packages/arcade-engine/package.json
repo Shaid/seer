@@ -1,0 +1,72 @@
+{
+  "name": "@seer-project/arcade-engine",
+  "version": "0.1.0",
+  "description": "Kernel systems shared by arcade game ports: clip stepping, fixed point motion, box overlap and pushing apart, each one proven against the original routines of at least two games",
+  "license": "AGPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Shaid/seer.git",
+    "directory": "packages/arcade-engine"
+  },
+  "keywords": [
+    "reverse-engineering",
+    "arcade",
+    "game-engine",
+    "fixed-point",
+    "hitbox"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./boxes": {
+      "types": "./dist/boxes.d.ts",
+      "import": "./dist/boxes.js"
+    },
+    "./clip": {
+      "types": "./dist/clip.d.ts",
+      "import": "./dist/clip.js"
+    },
+    "./motion": {
+      "types": "./dist/motion.d.ts",
+      "import": "./dist/motion.js"
+    },
+    "./push": {
+      "types": "./dist/push.d.ts",
+      "import": "./dist/push.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/__tests__",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run lint && npm test",
+    "pretest": "npm run build",
+    "test": "vitest run",
+    "lint": "eslint src/"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.2",
+    "vitest": "^3.2.0"
+  },
+  "homepage": "https://seer.shaid.net",
+  "bugs": {
+    "url": "https://github.com/Shaid/seer/issues"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}

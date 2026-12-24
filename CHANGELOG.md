@@ -18,6 +18,12 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
   `arcade.tileset` and `arcade.stage`. Types and validators only, no
   dependencies. Unknown major versions are refused; title-only data (`ext`,
   `raw`) is sealed by type and opened through the `/title` subpath.
+- `@seer-project/arcade-formats`: `arcade.fighter` version 1 (`/fighter`):
+  named clips, movement, moves and hit values for a sheet, with
+  `validateFighter`, and `matchFighter` to check a fighter against its sheet.
+- `@seer-project/arcade-engine` (new package): `tickClip`, `moveAxis`,
+  `boxesOverlap`, `penetrationX` and `pushApart`. A system enters only when the
+  same function matches the original routines of two games.
 - `@seer-project/arcade-viewer-ui` (new package): a sheet panel and a stage
   panel that read only those formats.
 

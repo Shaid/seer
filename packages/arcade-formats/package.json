@@ -27,6 +27,10 @@
       "types": "./dist/sheet.d.ts",
       "import": "./dist/sheet.js"
     },
+    "./fighter": {
+      "types": "./dist/fighter.d.ts",
+      "import": "./dist/fighter.js"
+    },
     "./stage": {
       "types": "./dist/stage.d.ts",
       "import": "./dist/stage.js"

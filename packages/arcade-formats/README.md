@@ -12,11 +12,12 @@ repositories; this package only says what a file must look like.
 > upgrading. Details:
 > <https://seer.shaid.net/start-here/project-status/>.
 
-| Schema | Is | Import |
-|---|---|---|
-| `arcade.sheet` | one actor: atlas, palettes, cels, boxes, clips | `/sheet` |
-| `arcade.tileset` | one indexed image of equal tiles, shared by stages | `/tileset` |
-| `arcade.stage` | layers, palettes, planes, camera, tile patches | `/stage` |
+| Schema           | Is                                                                    | Import     |
+| ---------------- | --------------------------------------------------------------------- | ---------- |
+| `arcade.sheet`   | one actor: atlas, palettes, cels, boxes, clips                        | `/sheet`   |
+| `arcade.fighter` | what makes a sheet playable: named clips, movement, moves, hit values | `/fighter` |
+| `arcade.tileset` | one indexed image of equal tiles, shared by stages                    | `/tileset` |
+| `arcade.stage`   | layers, palettes, planes, camera, tile patches                        | `/stage`   |
 
 A palette is a part of a sheet or a stage, not a file.
 
@@ -47,6 +48,15 @@ asset tree.
   `openRaw`); shared packages must not import it.
 - **A field becomes shared** when two hardware families have it with the same
   meaning and shared code reads it. One title's quirk stays in `ext`.
+
+## Fighters
+
+`matchFighter(fighter, sheet)` validates both files and checks that they fit:
+clips, end frames, and hit values for every attack box a move shows. Speeds are
+`forward` and `up`, so nothing depends on the way the art faces; `subpixels`
+gives their unit. Hit boxes stay in the sheet; `attacks` adds damage, strength
+and hit group per attack box. A game with several rule versions of one
+character has several `versions`; the first is the default.
 
 ## Adding to a finished sheet
 

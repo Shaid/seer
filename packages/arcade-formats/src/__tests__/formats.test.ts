@@ -6,18 +6,65 @@ import {
   packCell,
   penColour,
   unpackCell,
+  matchFighter,
   validateArcadeFile,
+  validateFighter,
   validateSheet,
   validateStage,
   validateTileset,
 } from '../index.js';
 import type { Box } from '../index.js';
 import { openExt, openRaw, sealExt, sealRaw } from '../title.js';
-import { sheet, stage, tileset } from './samples.js';
+import { fighter, sheet, stage, tileset } from './samples.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any;
 type Break = [what: string, change: (o: Loose) => void, message: RegExp];
+
+const FIGHTER: Break[] = [
+  ['unknown major version', (o) => (o.version = 2), /unknown major version 2/],
+  ['no sheet', (o) => delete o.sheet, /"sheet" must be a relative path/],
+  ['no speed unit', (o) => delete o.subpixels, /"subpixels" must be a whole number/],
+  ['no versions', (o) => (o.versions = []), /at least one entry/],
+  ['no strengths', (o) => (o.rules.strengths = []), /"strengths" must have at least one entry/],
+  ['two versions with one id', (o) => o.versions.push(o.versions[0]), /duplicate id "v1"/],
+  ['no idle clip', (o) => (o.versions[0].clips[0].name = 'walk'), /must name an "idle" clip/],
+  [
+    'speed with a fraction',
+    (o) => (o.versions[0].walk.back.forward = 1.5),
+    /walk\.back: "forward" must be a whole number/,
+  ],
+  [
+    'jump that does not fall',
+    (o) => (o.versions[0].jump.back.acceleration.up = 64),
+    /jump\.back: a jump must rise/,
+  ],
+  [
+    'unknown button',
+    (o) => (o.versions[0].moves[0].command.button = 'a'),
+    /moves\[0\]\.command: "button" must be one of lp/,
+  ],
+  [
+    'backward distance',
+    (o) => (o.versions[0].moves[0].command.distance = [20, 10]),
+    /"distance" must be/,
+  ],
+  [
+    'jump condition on the ground',
+    (o) => (o.versions[0].moves[0].command.jump = 'moving'),
+    /"jump" on a move of the ground/,
+  ],
+  [
+    'strength without a row',
+    (o) => (o.versions[0].attacks[0].strength = 2),
+    /attacks\[0\]: "strength" must be 0\.\.1/,
+  ],
+  [
+    'misspelled field',
+    (o) => (o.versions[0].attacks[0].dmg = 1),
+    /attacks\[0\]: unknown field "dmg"/,
+  ],
+];
 
 const SHEET: Break[] = [
   ['unknown major version', (o) => (o.version = 2), /unknown major version 2/],
@@ -191,6 +238,7 @@ for (const [name, make, validate, breaks] of [
   ['sheet', sheet, validateSheet, SHEET],
   ['stage', stage, validateStage, STAGE],
   ['tileset', tileset, validateTileset, TILESET],
+  ['fighter', fighter, validateFighter, FIGHTER],
 ] as [string, () => object, (v: unknown) => unknown, Break[]][])
   describe(`arcade.${name}`, () => {
     it('accepts a valid file, unchanged, also after JSON', () => {
@@ -212,6 +260,25 @@ for (const [name, make, validate, breaks] of [
       for (const v of [null, undefined, [], 'x', 1, {}]) expect(() => validate(v)).toThrow();
     });
   });
+
+describe('a fighter and its sheet', () => {
+  it('fit together', () => {
+    expect(() => matchFighter(fighter(), sheet())).not.toThrow();
+  });
+  it.each<Break>([
+    ['clip that does not exist', (o) => (o.versions[0].clips[0].clip = 'c9'), /no clip .* "c9"/],
+    ['clip without frames', (o) => (o.versions[0].clips[0].clip = 'c2'), /without frames/],
+    ['end frame past the clip', (o) => (o.versions[0].moves[0].endFrame = 2), /frame 2 of 2/],
+    ['hit values on a hurt box', (o) => (o.versions[0].attacks[0].box = 0), /box 0 is no attack/],
+    ['attack box without values', (o) => (o.versions[0].attacks = []), /shows attack box 1/],
+    ['other actor', (o) => (o.slug = 'rival'), /different actors/],
+  ])('refuses: %s', (_, change, message) => {
+    const f = fighter();
+    change(f);
+    expect(() => validateFighter(f)).not.toThrow();
+    expect(() => matchFighter(f, sheet())).toThrow(message);
+  });
+});
 
 describe('title-only data', () => {
   it('has no member that shared code could read (type check)', () => {

@@ -14,5 +14,6 @@ export type { Palette, PixelEncoding, Rgb } from './palette.js';
 export * from './sheet.js';
 export * from './tileset.js';
 export * from './stage.js';
+export * from './fighter.js';
 export { addBoxes, nameClips } from './amend.js';
 export { validateArcadeFile } from './any.js';

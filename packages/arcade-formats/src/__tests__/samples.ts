@@ -1,5 +1,5 @@
 /** Small valid files, built fresh on each call so that a test may break them. */
-import type { ArcadeSheet, ArcadeStage, ArcadeTileset } from '../index.js';
+import type { ArcadeFighter, ArcadeSheet, ArcadeStage, ArcadeTileset, Jump } from '../index.js';
 
 const header = () => ({
   version: 1 as const,
@@ -159,4 +159,54 @@ export const stage = (): ArcadeStage => ({
     },
   ],
   music: [{ cue: '33', when: 'entry' }],
+});
+
+const jump = (forward: number): Jump => ({
+  velocity: { forward, up: 1024 },
+  acceleration: { forward: 0, up: -64 },
+  startTicks: 3,
+  airTicks: 33,
+  landTicks: 4,
+  apex: 30,
+});
+
+/** Plays {@link sheet}. */
+export const fighter = (): ArcadeFighter => ({
+  schema: 'arcade.fighter',
+  ...header(),
+  sheet: 'sheet.json',
+  tick: tick(),
+  subpixels: 256,
+  rules: {
+    life: 100,
+    hitStop: 10,
+    strengths: [{ pushback: [4, 2, 1] }, { pushback: [6, 3], stun: { meter: 5, ticks: 40 } }],
+  },
+  versions: [
+    {
+      id: 'v1',
+      walk: { forward: { forward: 512, up: 0 }, back: { forward: -384, up: 0 } },
+      jump: { forward: jump(512), back: jump(-512), neutral: jump(0) },
+      throwable: { halfWidth: 20, up: 40 },
+      clips: [{ name: 'idle', clip: 'c0', confidence: 'confirmed' }],
+      moves: [
+        {
+          id: 'stand-lp',
+          stance: 'stand',
+          command: { button: 'lp', distance: [20, null] },
+          clip: 'c1',
+          endFrame: 1,
+          confidence: 'probable',
+        },
+      ],
+      throws: [
+        {
+          command: { button: 'hp', direction: 'forward' },
+          clip: 'c0',
+          range: { x: -20, y: -40, w: 20, h: 16 },
+        },
+      ],
+      attacks: [{ box: 1, damage: 12, strength: 0, hitGroup: 1 }],
+    },
+  ],
 });
