@@ -13,6 +13,14 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- `@seer-project/arcade-formats` (new package): shared data formats for arcade
+  games, version 1: `arcade.sheet` (pictures, palettes, timing, typed boxes),
+  `arcade.tileset` and `arcade.stage`. Types and validators only, no
+  dependencies. Unknown major versions are refused; title-only data (`ext`,
+  `raw`) is sealed by type and opened through the `/title` subpath.
+- `@seer-project/arcade-viewer-ui` (new package): a sheet panel and a stage
+  panel that read only those formats.
+
 - `@seer-project/lit-3d` (new package): real-time ray-traced lighting for
   flat-coloured polygon models in WebGL2: soft sun shadows, contact shading,
   glow, a floor, and a settings panel. The main entry needs no three.js;

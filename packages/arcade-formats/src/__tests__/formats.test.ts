@@ -1,0 +1,286 @@
+import { describe, expect, it } from 'vitest';
+import {
+  addBoxes,
+  decodePixel,
+  nameClips,
+  packCell,
+  penColour,
+  unpackCell,
+  validateArcadeFile,
+  validateSheet,
+  validateStage,
+  validateTileset,
+} from '../index.js';
+import type { Box } from '../index.js';
+import { openExt, openRaw, sealExt, sealRaw } from '../title.js';
+import { sheet, stage, tileset } from './samples.js';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Loose = any;
+type Break = [what: string, change: (o: Loose) => void, message: RegExp];
+
+const SHEET: Break[] = [
+  ['unknown major version', (o) => (o.version = 2), /unknown major version 2/],
+  ['version as text', (o) => (o.version = '1'), /unknown major version "1"/],
+  ['other schema', (o) => (o.schema = 'arcade.sheets'), /"schema" must be "arcade.sheet"/],
+  [
+    'misspelled field',
+    (o) => (o.clips[0].frames[0].boxs = [0]),
+    /clips\[0\]\.frames\[0\]: unknown field "boxs"/,
+  ],
+  ['missing game', (o) => delete o.game, /"game" must be non-empty text/],
+  ['confidence outside the list', (o) => (o.confidence = 'sure'), /"confidence" must be one of/],
+  ['no tick rate', (o) => delete o.tick, /arcade\.sheet\.tick: must be an object/],
+  ['tick rate 0', (o) => (o.tick.hz = 0), /"hz" must be above 0/],
+  [
+    'absolute image path',
+    (o) => (o.atlas.image = '/home/me/atlas.png'),
+    /atlas: "image" must be a relative path/,
+  ],
+  [
+    'web image path',
+    (o) => (o.atlas.image = 'https://example.org/a.png'),
+    /must be a relative path/,
+  ],
+  [
+    'tmp source path',
+    (o) => (o.provenance.sources = ['tmp/x.json']),
+    /provenance\.sources\[0\].*relative path/,
+  ],
+  [
+    'indexed image without encoding',
+    (o) => delete o.atlas.encoding,
+    /"indexed" and "encoding" go together/,
+  ],
+  [
+    'image palette that does not exist',
+    (o) => (o.atlas.imagePalette = 'p9'),
+    /imagePalette" names no palette/,
+  ],
+  ['no palettes', (o) => (o.palettes = []), /at least one entry/],
+  [
+    'palette line too short',
+    (o) => (o.palettes[1].lines[0] = [[0, 0, 0]]),
+    /palettes\[1\]\.lines\[0\]: a colour line must be null or 2 colours/,
+  ],
+  ['colour above 255', (o) => (o.palettes[1].lines[0][0] = [256, 0, 0]), /0-255/],
+  [
+    'fallback to an empty line',
+    (o) => (o.palettes[0].fallbackLine = 1),
+    /names a line without colours/,
+  ],
+  [
+    'pens unlike the image',
+    (o) => (o.atlas.encoding.pens = 4),
+    /"pens" is 2 but the image encoding has 4/,
+  ],
+  [
+    'cel outside the atlas',
+    (o) => (o.cels[1].x = 60),
+    /cels\[1\]: rectangle 60,0 16x32 leaves the 64x32 atlas/,
+  ],
+  [
+    'cel with a palette line that does not exist',
+    (o) => (o.cels[1].lines = [2]),
+    /cels\[1\]: "lines"\[0\] must be a whole number 0\.\.1/,
+  ],
+  [
+    'frame with a cel that does not exist',
+    (o) => (o.clips[0].frames[1].cel = 2),
+    /clips\[0\]\.frames\[1\]: "cel" must be 0\.\.1, got 2/,
+  ],
+  ['fractional ticks', (o) => (o.clips[0].frames[1].ticks = 1.5), /"ticks" must be a whole number/],
+  [
+    '0 ticks without hold',
+    (o) => delete o.clips[1].frames[1].hold,
+    /"ticks" is 0 on a frame without "hold"/,
+  ],
+  [
+    'second spelling of hold',
+    (o) => (o.clips[0].frames[1].ticks = 'hold'),
+    /"ticks" must be a whole number/,
+  ],
+  [
+    'box index out of range',
+    (o) => (o.clips[0].frames[0].boxes = [2]),
+    /"boxes"\[0\] must be a whole number 0\.\.1/,
+  ],
+  ['box indices without a table', (o) => delete o.boxes, /"boxes"\[0\]/],
+  ['unknown box kind', (o) => (o.boxes[0].kind = 'body'), /boxes\[0\]: "kind" must be one of hurt/],
+  ['negative box size', (o) => (o.boxes[0].w = -1), /"w" must be 0/],
+  ['half a depth axis', (o) => delete o.boxes[1].d, /"z" and "d" go together/],
+  ['duplicate clip id', (o) => (o.clips[1].id = 'c0'), /clips\[1\]: duplicate id "c0"/],
+  [
+    'name without confidence',
+    (o) => delete o.clips[0].nameConfidence,
+    /"name" needs "nameConfidence"/,
+  ],
+  ['loop past the end', (o) => (o.clips[0].end.to = 2), /clips\[0\]\.end: "to" must be 0\.\.1/],
+  ['next clip that does not exist', (o) => (o.clips[1].end.clip = 'c7'), /names no clip: "c7"/],
+  [
+    'event outside the closed list',
+    (o) => (o.clips[1].frames[0].events[0].kind = 'teleport'),
+    /events\[0\]: "kind" must be one of/,
+  ],
+  ['raw that is not hex', (o) => (o.clips[0].raw = 'xyz'), /"raw" must be lower-case hex/],
+  ['ext that is not an object', (o) => (o.ext = 'note'), /arcade\.sheet\.ext: must be an object/],
+];
+
+const STAGE: Break[] = [
+  ['unknown major version', (o) => (o.version = 0), /unknown major version 0/],
+  ['unknown field', (o) => (o.parallax = 1), /unknown field "parallax"/],
+  [
+    'layer kind that is not defined',
+    (o) => (o.layers[0].kind = 'floor-rows'),
+    /layers\[0\]: "kind" must be one of grid, image/,
+  ],
+  ['tileset that does not exist', (o) => (o.layers[1].tileset = 'x'), /names no tileset: "x"/],
+  [
+    'grid with a cell missing',
+    (o) => o.layers[1].codes.pop(),
+    /"codes" must have 4 entries, got 3/,
+  ],
+  [
+    'palette line that does not exist',
+    (o) => (o.layers[1].attrs[1] = 2),
+    /"attrs"\[1\] names a palette line above 1/,
+  ],
+  [
+    'attribute with unknown bits',
+    (o) => (o.layers[1].attrs[1] = 0x4000),
+    /"attrs"\[1\] must be a whole number/,
+  ],
+  [
+    'layer without a scroll rule',
+    (o) => delete o.layers[0].scroll,
+    /layers\[0\]\.scroll: must be an object/,
+  ],
+  [
+    'plane on no layer',
+    (o) => (o.planes.collision.layer = 'x'),
+    /planes\.collision: "layer" names no layer/,
+  ],
+  [
+    'plane with the wrong size',
+    (o) => (o.planes.collision.cols = 3),
+    /"values" must have 6 entries, got 4/,
+  ],
+  ['camera on no layer', (o) => (o.camera.layer = 'x'), /camera: "layer" names no layer/],
+  ['clamp upside down', (o) => (o.camera.clamp.minX = 5), /a minimum is above its maximum/],
+  ['floor upside down', (o) => (o.floor.near = 10), /"near" is above "far"/],
+  [
+    'patch outside the grid',
+    (o) => (o.patches[0].steps[0].cells[0].col = 2),
+    /patches\[0\]\.steps\[0\]\.cells\[0\]: "col" must be 0\.\.1/,
+  ],
+  ['patch on a picture', (o) => (o.patches[0].layer = 'sky'), /must be a grid layer/],
+];
+
+const TILESET: Break[] = [
+  ['too many tiles', (o) => (o.count = 3), /do not fit/],
+  ['duplicate code', (o) => (o.codes[1] = 5), /duplicate/],
+  ['code list too short', (o) => o.codes.pop(), /must have 2 entries/],
+  [
+    'transparent pen outside the line',
+    (o) => (o.encoding.transparent = 2),
+    /"transparent" must be 0\.\.1/,
+  ],
+];
+
+for (const [name, make, validate, breaks] of [
+  ['sheet', sheet, validateSheet, SHEET],
+  ['stage', stage, validateStage, STAGE],
+  ['tileset', tileset, validateTileset, TILESET],
+] as [string, () => object, (v: unknown) => unknown, Break[]][])
+  describe(`arcade.${name}`, () => {
+    it('accepts a valid file, unchanged, also after JSON', () => {
+      const file = make();
+      expect(validate(file)).toBe(file);
+      expect(validateArcadeFile(JSON.parse(JSON.stringify(file)))).toEqual(make());
+    });
+    it.each(breaks)('refuses: %s', (_, change, message) => {
+      const file = make();
+      change(file);
+      expect(() => validate(file)).toThrow(message);
+    });
+    it('ignores unknown fields only in a newer minor version', () => {
+      const file = { ...make(), later: 1 };
+      expect(() => validate(file)).toThrow(/unknown field "later"/);
+      expect(() => validate({ ...file, minor: 1 })).not.toThrow();
+    });
+    it('refuses things that are not a file', () => {
+      for (const v of [null, undefined, [], 'x', 1, {}]) expect(() => validate(v)).toThrow();
+    });
+  });
+
+describe('title-only data', () => {
+  it('has no member that shared code could read (type check)', () => {
+    const s = sheet();
+    s.ext = sealExt({ sample: { weapon: 3 } });
+    s.clips[0]!.raw = sealRaw('00ff');
+    // @ts-expect-error `ext` is sealed
+    void s.ext.sample;
+    // @ts-expect-error `raw` is not text for shared code
+    void s.clips[0]!.raw.slice;
+    // @ts-expect-error and it cannot be assigned from plain data
+    s.clips[0]!.raw = '00';
+    s.clips[0]!.raw = sealRaw('00ff');
+    expect(openExt<{ weapon: number }>(validateSheet(s), 'sample')?.weapon).toBe(3);
+    expect(openExt(s, 'other')).toBeUndefined();
+    expect(openRaw(s.clips[0]!)).toBe('00ff');
+    expect(() => sealRaw('0')).toThrow();
+  });
+});
+
+describe('adding findings to a finished sheet', () => {
+  const bare = () => {
+    const s = sheet();
+    delete s.boxes;
+    for (const c of s.clips) for (const f of c.frames) delete f.boxes;
+    return s;
+  };
+  const push: Box = { kind: 'push', x: -6, y: -28, w: 12, h: 28 };
+
+  it('adds boxes in steps and changes nothing else', () => {
+    const before = bare();
+    const once = addBoxes(before, [push], (clip) => (clip.id === 'c0' ? [0] : undefined));
+    const twice = addBoxes(once, [{ ...push, kind: 'hurt' }], (clip, i) =>
+      clip.id === 'c0' && i === 0 ? [0] : undefined,
+    );
+    expect(twice.clips[0]!.frames.map((f) => f.boxes)).toEqual([[0, 1], [0]]);
+    expect(before).toEqual(bare());
+    const { boxes, ...rest } = twice;
+    expect(boxes).toHaveLength(2);
+    for (const c of rest.clips) for (const f of c.frames) delete f.boxes;
+    expect(rest).toEqual(bare());
+  });
+  it('names clips and refuses an id that is not there', () => {
+    const s = nameClips(bare(), { c1: { name: 'jab', confidence: 'hypothesis' } });
+    expect(s.clips[1]!.name).toBe('jab');
+    expect(() => nameClips(s, { c9: { name: 'x', confidence: 'unknown' } })).toThrow(
+      /no clip "c9"/,
+    );
+  });
+});
+
+describe('colours and cells', () => {
+  it('decodes the two pixel encodings in use', () => {
+    const dense = { base: 1, pens: 15, transparent: null };
+    expect([0, 1, 15, 16].map((v) => decodePixel(v, dense))).toEqual([-1, 0, 14, 15]);
+    const wide = { base: 0, pens: 64, transparent: 0 };
+    expect([0, 1, 63, 64, 65].map((v) => decodePixel(v, wide))).toEqual([-1, 1, 63, -1, 65]);
+  });
+  it('uses the fallback line only where the source has none', () => {
+    const [p1, p2] = sheet().palettes;
+    expect(penColour(p1!, 1, 1)).toEqual([255, 0, 0]);
+    expect(penColour(p2!, 1, 1)).toEqual([255, 0, 0]);
+    expect(penColour({ ...p1!, fallbackLine: undefined }, 1, 1)).toBeNull();
+  });
+  it('packs cells', () => {
+    for (const cell of [
+      { line: 0, flipX: true, flipY: false },
+      { line: 4095, flipX: false, flipY: true },
+    ])
+      expect(unpackCell(packCell(cell.line, cell.flipX, cell.flipY))).toEqual(cell);
+  });
+});
