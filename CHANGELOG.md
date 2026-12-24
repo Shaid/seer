@@ -13,9 +13,10 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
-- `@seer-project/arcade-formats`: format version 1.2. `arcade.fighter` can describe special moves (commands of four
+- `@seer-project/arcade-formats`: format versions 1.2 and 1.3. `arcade.fighter` can describe special moves (commands of four
   kinds, a track per strength, loops), projectiles (each with its own `arcade.sheet`, checked by `matchProjectile`),
-  cancel windows, `again` on a move, and `knockdown` / `chip` on an attack. Version 1 files stay valid.
+  cancel windows, `again` on a move, `knockdown` / `chip` on an attack, and `launch` on a move (projectiles let go by
+  an ordinary move, with a limit). Older files stay valid.
 - `@seer-project/arcade-formats` (new package): shared data formats for arcade
   games, version 1: `arcade.sheet` (pictures, palettes, timing, typed boxes),
   `arcade.tileset` and `arcade.stage`. Types and validators only, no

@@ -8,6 +8,7 @@ import {
   penColour,
   unpackCell,
   matchFighter,
+  matchProjectile,
   validateArcadeFile,
   validateFighter,
   validateSheet,
@@ -363,5 +364,79 @@ describe('colours and cells', () => {
       { line: 4095, flipX: false, flipY: true },
     ])
       expect(unpackCell(packCell(cell.line, cell.flipX, cell.flipY))).toEqual(cell);
+  });
+});
+
+/** A fighter with everything minor 2 and 3 added, and the sheet of his projectile. */
+function thrower(): { file: any; shot: any } {
+  const file = JSON.parse(JSON.stringify(fighter()));
+  file.minor = 3;
+  const v = file.versions[0];
+  v.attacks[0].knockdown = true;
+  v.attacks[0].chip = true;
+  v.moves[0].again = 3;
+  const spawn = { tick: 1, projectile: 'ball', forward: 2560, up: 2560, velocity: { forward: 768, up: 0 } };
+  v.projectiles = [{ id: 'ball', sheet: 'ball.json', clip: 'c1', attacks: [{ box: 1, damage: 5, strength: 0, hitGroup: 1 }], hits: 1 }];
+  v.moves[0].launch = { limit: 3, spawns: [spawn, { ...spawn, life: 2, velocity: { forward: 0, up: 0 }, path: [[0, 0], [256, 256]] }] };
+  v.specials = [
+    {
+      id: 'ball',
+      command: { kind: 'sequence', steps: ['down', 'down-forward', 'forward'], windows: [8, 9], margins: [0, 2] },
+      noProjectile: true,
+      confidence: 'confirmed',
+      variants: [{ button: 'lp', clip: 'c1', track: [[0, 0], [256, 0], [512, 0]], loop: { from: 1, to: 2, gap: 4 }, spawn }],
+    },
+    {
+      id: 'dash',
+      command: { kind: 'charge', hold: 'back', holdTicks: 60, windows: [8], to: 'forward', exact: false, atRelease: true, buttonTicks: 0, decayTicks: 2, releaseCounts: true },
+      confidence: 'probable',
+      variants: [{ button: 'lk', clip: 'c0', track: [[0, 0]] }],
+    },
+    { id: 'kicks', command: { kind: 'mash', presses: 5, gaps: [15, 10] }, confidence: 'hypothesis', variants: [{ button: 'mk', clip: 'c0', track: [[0, 0]] }] },
+    { id: 'spin', command: { kind: 'together', buttons: ['lp', 'mp'] }, confidence: 'confirmed', variants: [{ button: 'hp', clip: 'c0', track: [[0, 0]] }] },
+  ];
+  v.cancels = [{ move: 'stand-lp', special: 'ball', ticks: [1, 5] }];
+  return { file, shot: sheet() };
+}
+
+describe('special moves and projectiles', () => {
+  it('are accepted and fit their sheets', () => {
+    const { file, shot } = thrower();
+    expect(() => matchFighter(file, sheet())).not.toThrow();
+    expect(() => matchProjectile(file.versions[0].projectiles[0], shot)).not.toThrow();
+  });
+  it('leave files of minor 0 and 1 as they were', () => {
+    for (const minor of [undefined, 1]) {
+      const file = { ...fighter(), ...(minor === undefined ? {} : { minor }) };
+      expect(() => matchFighter(file, sheet())).not.toThrow();
+    }
+  });
+  const v = (f: any): any => f.versions[0];
+  it.each<[string, (f: any) => void, RegExp]>([
+    ['unknown projectile', (f) => (v(f).specials[0].variants[0].spawn.projectile = 'bolt'), /no projectile "bolt"/],
+    ['spawn after the track', (f) => (v(f).specials[0].variants[0].spawn.tick = 3), /tick/],
+    ['path shorter than life', (f) => (v(f).moves[0].launch.spawns[1].life = 3), /path/],
+    ['launch without spawns', (f) => (v(f).moves[0].launch.spawns = []), /spawns/],
+    ['launch without a limit', (f) => delete v(f).moves[0].launch.limit, /limit/],
+    ['loop past the track', (f) => (v(f).specials[0].variants[0].loop.to = 4), /to/],
+    ['two variants of one button', (f) => v(f).specials[0].variants.push(v(f).specials[0].variants[0]), /lp/],
+    ['unknown command', (f) => (v(f).specials[0].command.kind = 'shake'), /kind/],
+    ['cancel of an unknown move', (f) => (v(f).cancels[0].move = 'x'), /names no move/],
+    ['cancel ending before it begins', (f) => (v(f).cancels[0].ticks = [5, 1]), /ticks/],
+    ['one button held "together"', (f) => (v(f).specials[3].command.buttons = ['lp']), /two buttons/],
+    ['misspelt field', (f) => (v(f).moves[0].launche = 1), /unknown field "launche"/],
+  ])('refuses: %s', (_, change, message) => {
+    const { file } = thrower();
+    change(file);
+    expect(() => validateFighter(file)).toThrow(message);
+  });
+  it('refuses a special that names no clip, and a projectile that does not fit its sheet', () => {
+    const { file, shot } = thrower();
+    v(file).specials[0].variants[0].clip = 'c9';
+    expect(() => matchFighter(file, sheet())).toThrow(/no clip .* "c9"/);
+    const kind = thrower().file.versions[0].projectiles[0];
+    expect(() => matchProjectile({ ...kind, clip: 'c9' }, shot)).toThrow(/no clip "c9"/);
+    expect(() => matchProjectile({ ...kind, attacks: [] }, shot)).toThrow(/no hit values/);
+    expect(() => matchProjectile({ ...kind, attacks: [{ ...kind.attacks[0], box: 0 }] }, shot)).toThrow(/no attack box/);
   });
 });

@@ -92,6 +92,11 @@ export interface Move extends TitleOnly {
   source?: string;
   /** From this tick of the move on, its button starts it again. (Minor 2.) */
   again?: number;
+  /**
+   * Projectiles the move lets go of together. No new ones while `limit` such groups of this fighter still fly.
+   * (Minor 3.)
+   */
+  launch?: { spawns: Spawn[]; limit: number };
 }
 
 export interface Throw extends TitleOnly {
@@ -363,7 +368,7 @@ function checkVersion(c: Checker, v: unknown, strengths: number): void {
   const ids = new Set<string>();
   c.each(o, 'moves', (v) => {
     const m = c.object(v);
-    c.keys(m, ['id', 'stance', 'command', 'clip', 'endFrame', 'confidence', 'source', 'again']);
+    c.keys(m, ['id', 'stance', 'command', 'clip', 'endFrame', 'confidence', 'source', 'again', 'launch']);
     if (m.again !== undefined) c.integer(m, 'again', 1);
     c.unique(ids, c.text(m, 'id'));
     c.oneOf(m, 'confidence', CONFIDENCES);
@@ -450,6 +455,19 @@ function checkSpecialCommand(c: Checker, o: Record<string, unknown>, strengths: 
   });
 }
 
+function checkSpawn(c: Checker, w: Record<string, unknown>, projectiles: Set<string>, last: number): void {
+  c.keys(w, ['tick', 'projectile', 'forward', 'up', 'velocity', 'life', 'path']);
+  if (w.path !== undefined && (!isPath(c.list(w, 'path')) || c.list(w, 'path').length !== w.life))
+    c.fail('"path" must be a list of [forward, up] as long as "life"');
+  c.integer(w, 'tick', 0, last);
+  c.integer(w, 'forward');
+  c.integer(w, 'up');
+  checkVelocity(c, w, 'velocity');
+  if (w.life !== undefined) c.integer(w, 'life', 1);
+  const name = c.text(w, 'projectile');
+  if (!projectiles.has(name)) c.fail(`no projectile "${name}"`);
+}
+
 function checkSpecials(c: Checker, o: Record<string, unknown>, moves: Set<string>, strengths: number): void {
   const projectiles = new Set<string>();
   if (o.projectiles !== undefined)
@@ -461,6 +479,18 @@ function checkSpecials(c: Checker, o: Record<string, unknown>, moves: Set<string
       c.text(p, 'clip');
       c.integer(p, 'hits', 1);
       checkAttacks(c, p, strengths);
+    });
+  if (o.moves !== undefined)
+    c.each(o, 'moves', (v) => {
+      const m = c.object(v);
+      if (m.launch !== undefined)
+        c.at('launch', () => {
+          const l = c.object(m.launch);
+          c.keys(l, ['spawns', 'limit']);
+          c.integer(l, 'limit', 1);
+          if (c.list(l, 'spawns').length === 0) c.fail('"spawns" must have at least one entry');
+          c.each(l, 'spawns', (w) => checkSpawn(c, c.object(w), projectiles, 0xffff));
+        });
     });
   const specials = new Set<string>();
   if (o.specials !== undefined)
@@ -491,17 +521,7 @@ function checkSpecials(c: Checker, o: Record<string, unknown>, moves: Set<string
           });
         if (x.spawn !== undefined)
           c.at('spawn', () => {
-            const w = c.object(x.spawn);
-            c.keys(w, ['tick', 'projectile', 'forward', 'up', 'velocity', 'life', 'path']);
-            if (w.path !== undefined && (!isPath(c.list(w, 'path')) || c.list(w, 'path').length !== w.life))
-              c.fail('"path" must be a list of [forward, up] as long as "life"');
-            c.integer(w, 'tick', 0, track.length - 1);
-            c.integer(w, 'forward');
-            c.integer(w, 'up');
-            checkVelocity(c, w, 'velocity');
-            if (w.life !== undefined) c.integer(w, 'life', 1);
-            const name = c.text(w, 'projectile');
-            if (!projectiles.has(name)) c.fail(`no projectile "${name}"`);
+            checkSpawn(c, c.object(x.spawn), projectiles, track.length - 1);
           });
       });
       if (buttons.size === 0) c.fail('"variants" must have at least one entry');
