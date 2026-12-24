@@ -42,6 +42,8 @@ export interface MeshInput {
   /** Three numbers a point, and its linear colour. */
   points: Float32Array;
   pointColours: Float32Array;
+  /** The middle and scale to use, for a scene whose parts move about: its own would change with them, and the light's reach too. */
+  frame?: { centre: readonly [number, number, number]; scale: number } | null;
 }
 
 export interface LitMesh {
@@ -378,6 +380,7 @@ function frame(m: MeshInput): { centre: [number, number, number]; scale: number;
   const centre = [0, 1, 2].map((k) => (lo[k]! + hi[k]!) / 2) as [number, number, number];
   const radius = Math.hypot(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!) / 2;
   const scale = radius > 0 ? 1 / radius : 1;
+  if (m.frame) return { centre: [...m.frame.centre], scale: m.frame.scale, lowest: (lo[1]! - m.frame.centre[1]) * m.frame.scale };
   return { centre, scale, lowest: (lo[1]! - centre[1]) * scale };
 }
 

@@ -36,6 +36,15 @@ describe('buildLitMesh', () => {
     }
   });
 
+  it('keeps a scale it is given when something has moved away', () => {
+    const at = (x: number) => input([...square(10, 0), ...square(1, 5, { colour: red }).map((t) => ({ ...t, at: t.at.map(([a, b, c]) => [a + x, b, c]) as [P, P, P] }))]);
+    const first = buildLitMesh(at(0)), moved = buildLitMesh({ ...at(50), frame: first });
+    expect(buildLitMesh(at(50)).scale).not.toBeCloseTo(first.scale, 3);
+    expect(moved.scale).toBe(first.scale);
+    expect(moved.centre).toEqual(first.centre);
+    expect(moved.lowest).toBeCloseTo(first.lowest, 6);
+  });
+
   it('makes one part of one colour in one plane, and gives a plane one equation to the bit', () => {
     const m = buildLitMesh(input([...square(10, 0), ...square(1, 0, { colour: red }), ...square(10, 3)]));
     expect(m.parts).toBe(1 + 3 + 1); // backdrop, three, floor

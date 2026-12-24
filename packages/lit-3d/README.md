@@ -42,7 +42,8 @@ lit.stop();                                       // back to engine-3d's own dra
 and gets the class `narrow` below 720 px. `LitPath` is the render path alone, without a panel.
 
 It draws only when the picture would change: while the camera moves, at a quality the machine keeps up with,
-then once more, better, at rest.
+then once more, better, at rest. For a subject with parts that move, give `moving`: while it returns true, the
+model is read again for every picture. A scene (one with its own sky and sea) keeps the scale it had at first.
 
 ## What a model file can say
 

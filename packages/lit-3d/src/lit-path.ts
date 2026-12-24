@@ -52,6 +52,8 @@ export class LitPath implements RenderPath {
   /** Pictures drawn, for the checks. */
   draws = 0;
   mesh: LitMesh | null = null;
+  /** A scene keeps the scale it was first read at, however its parts move. */
+  private held: LitMesh | null = null;
   /** The model is a whole scene, with a sky and a sea. */
   scenery: Scenery | null = null;
 
@@ -70,6 +72,7 @@ export class LitPath implements RenderPath {
     this.subject = subject;
     this.scenery = subject && sceneryOf(subject.object);
     this.stale = true;
+    this.held = null;
     this.governor.reset();
   }
 
@@ -116,7 +119,9 @@ export class LitPath implements RenderPath {
   update(): void {
     if (!this.subject || !(this.stale || this.subject.moving?.())) return;
     this.stale = false;
-    this.mesh = buildLitMesh(collect(this.subject.object, this.subject.rule ?? asLinear, this.subject.materials));
+    const input = collect(this.subject.object, this.subject.rule ?? asLinear, this.subject.materials);
+    this.mesh = buildLitMesh({ ...input, frame: this.held });
+    if (this.scenery) this.held ??= this.mesh;
     this.lit.setMesh(this.mesh);
     this.three.resetState();
     this.changes++;
