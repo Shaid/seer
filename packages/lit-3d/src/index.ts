@@ -9,4 +9,5 @@ export * from './settings.js';
 export * from './sun.js';
 export * from './panel.js';
 export * from './mesh-geometry.js';
+export * from './still.js';
 export * from './mesh-renderer.js';

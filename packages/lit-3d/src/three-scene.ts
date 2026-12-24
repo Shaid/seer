@@ -51,8 +51,11 @@ const isLines = (o: THREE.Object3D): o is THREE.Line => (o as THREE.Line).isLine
 const isPoints = (o: THREE.Object3D): o is THREE.Points => (o as THREE.Points).isPoints === true;
 const isMesh = (o: THREE.Object3D): o is THREE.Mesh => (o as THREE.Mesh).isMesh === true;
 
-export function collect(root: THREE.Object3D, rule: PaintRule = asLinear, materials?: Materials): MeshInput {
-  root.updateWorldMatrix(true, true);
+/**
+ * `apart`: asked of every visible node; one it takes is left out, with all that hangs from it.
+ */
+export function collect(root: THREE.Object3D, rule: PaintRule = asLinear, materials?: Materials, apart?: (o: THREE.Object3D) => boolean): MeshInput {
+  root.updateWorldMatrix(true, false);
   const positions = new Floats(), normals = new Floats(), colours = new Floats(), emissive = new Floats(), layers = new Floats();
   const lines = new Floats(), lineColours = new Floats(), points = new Floats(), pointColours = new Floats();
   const oneSided: number[] = [], sizes = new Floats(), onCard: number[] = [], cards: number[] = [];
@@ -74,7 +77,17 @@ export function collect(root: THREE.Object3D, rule: PaintRule = asLinear, materi
     return 0;
   };
 
-  root.traverseVisible((o) => {
+  const visit = (o: THREE.Object3D): void => {
+    if (!o.visible) return;
+    if (o !== root) {
+      if (o.matrixAutoUpdate) o.updateMatrix();
+      o.matrixWorld.multiplyMatrices(o.parent!.matrixWorld, o.matrix);
+      if (apart?.(o)) return;
+    }
+    read(o);
+    for (const child of o.children) visit(child);
+  };
+  const read = (o: THREE.Object3D): void => {
     if (typeof o.userData.seaLevel === 'number') sea = v.set(0, o.userData.seaLevel, 0).applyMatrix4(o.matrixWorld).y;
     if (!isMesh(o) && !isLines(o) && !isPoints(o)) return;
     const g = o.geometry as THREE.BufferGeometry;
@@ -161,7 +174,8 @@ export function collect(root: THREE.Object3D, rule: PaintRule = asLinear, materi
         oneSided.push(material.side === THREE.DoubleSide ? 0 : 1);
       }
     }
-  });
+  };
+  visit(root);
 
   return {
     positions: positions.done(), normals: anyNormals ? normals.done() : null, colours: colours.done(), emissive: emissive.done(),
@@ -185,17 +199,19 @@ export interface Scenery {
   /** sRGB, 0 to 1. */
   sky: readonly [number, number, number];
   sea: readonly [number, number, number];
+  /** What to take the scene's size for, in the file's units: how far contact shading reaches and how long the waves are follow from it. */
+  radius?: number;
 }
 
 /** A whole scene's own sky and sea, from its root's extras (docs/explore/CarrierCommand/data-structure.md); null for a model. */
 export function sceneryOf(root: THREE.Object3D): Scenery | null {
   let found: Scenery | null = null;
   root.traverse((o) => {
-    const { seaLevel, skyColour, seaColour } = o.userData as { seaLevel?: unknown; skyColour?: string; seaColour?: string };
+    const { seaLevel, skyColour, seaColour, radius } = o.userData as { seaLevel?: unknown; skyColour?: string; seaColour?: string; radius?: number };
     if (typeof seaLevel !== 'number' || !skyColour || !seaColour) return;
     const rgb = (c: string) => new THREE.Color(c).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
     const a = rgb(skyColour), b = rgb(seaColour);
-    found = { sky: [a.r, a.g, a.b], sea: [b.r, b.g, b.b] };
+    found = { sky: [a.r, a.g, a.b], sea: [b.r, b.g, b.b], ...(radius ? { radius } : {}) };
   });
   return found;
 }

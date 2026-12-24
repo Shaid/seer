@@ -15,7 +15,8 @@ import { LIT_CHOICES, LIT_LEVELS, LitGovernor } from './quality.js';
 import { DEFAULT_SETTINGS, lookOf, type LitSettings } from './settings.js';
 import { litUnsupported } from './passes.js';
 import { moveSun } from './sun.js';
-import { buildLitMesh, framing, type LitMesh } from './mesh-geometry.js';
+import { buildLitMesh, frameOf, framing, type LitMesh, type MeshInput } from './mesh-geometry.js';
+import { buildStill, joinStill, type StillBlock, type StillWhole } from './still.js';
 import { MeshRenderer, type MeshView } from './mesh-renderer.js';
 import { asLinear, cameraOf, collect, openingOf, sceneryOf, type Materials, type PaintRule, type Scenery } from './three-scene.js';
 
@@ -23,6 +24,10 @@ import { asLinear, cameraOf, collect, openingOf, sceneryOf, type Materials, type
 const SUN: readonly [number, number, number] = [-0.42, 0.68, 0.6];
 /** The camera has come to rest after this long, in ms. */
 const REST = 180;
+/** Triangles of new still blocks to build for a picture of a moving scene; more at once if they are more than this share of the blocks, or have waited for so many pictures. */
+const PER_PICTURE = 1500;
+const MOST_DUE = 0.25;
+const MOST_WAIT = 30;
 
 export interface LitSubject {
   object: THREE.Object3D;
@@ -57,7 +62,15 @@ export class LitPath implements RenderPath {
   draws = 0;
   mesh: LitMesh | null = null;
   /** A scene keeps the scale it was first read at, however its parts move. */
-  private held: LitMesh | null = null;
+  private held: MeshInput['frame'] = null;
+  /**
+   * Nodes with `still` in their userData: they and all in them are read once, and again only when they are moved or
+   * `still` is another value.
+   */
+  private blocks = new WeakMap<THREE.Object3D, { still: unknown; sea: number | null | undefined; at: THREE.Matrix4; block: StillBlock }>();
+  /** Pictures since all that was new was shown. */
+  private waited = 0;
+  private joined: { blocks: StillBlock[]; whole: StillWhole } | null = null;
   /** The model is a whole scene, with a sky and a sea. */
   scenery: Scenery | null = null;
 
@@ -77,6 +90,8 @@ export class LitPath implements RenderPath {
     this.scenery = subject && sceneryOf(subject.object);
     this.stale = true;
     this.held = null;
+    this.blocks = new WeakMap();
+    this.joined = null;
     this.governor.reset();
   }
 
@@ -114,7 +129,8 @@ export class LitPath implements RenderPath {
       camera.updateMatrixWorld();
       return;
     }
-    const c = cameraOf(camera), d = framing(this.mesh, c.right, c.up, c.forward, c.half);
+    const c = cameraOf(camera), all = this.joined ? [this.mesh, { ...this.mesh, vertices: this.joined.whole.vertices }] : [this.mesh];
+    const d = Math.max(...all.map((m) => framing(m, c.right, c.up, c.forward, c.half)));
     target.set(...this.mesh.centre);
     camera.position.copy(target).addScaledVector(new THREE.Vector3(...c.forward), -d);
     camera.near = d / 1000;
@@ -127,12 +143,42 @@ export class LitPath implements RenderPath {
   update(): void {
     if (!this.subject || !(this.stale || this.subject.moving?.())) return;
     this.stale = false;
-    const input = collect(this.subject.object, this.subject.rule ?? asLinear, this.subject.materials);
-    this.mesh = buildLitMesh({ ...input, frame: this.held });
+    const rule = this.subject.rule ?? asLinear, { materials } = this.subject, nodes: THREE.Object3D[] = [];
+    const input = collect(this.subject.object, rule, materials, (o) => o.userData.still !== undefined && nodes.push(o) > 0);
+    const whole = this.standing(nodes, input, (o) => collect(o, rule, materials));
+    this.mesh = buildLitMesh({ ...input, frame: this.held }, whole ? { base: whole.base, lowest: whole.lowest } : {});
     if (this.scenery) this.held ??= this.mesh;
-    this.lit.setMesh(this.mesh);
+    this.lit.setMesh(this.mesh, whole);
     this.three.resetState();
     this.changes++;
+  }
+
+  /** The blocks that stand still, built where they are new. */
+  private standing(nodes: readonly THREE.Object3D[], moving: MeshInput, read: (o: THREE.Object3D) => MeshInput): StillWhole | null {
+    if (!nodes.length) return (this.joined = null);
+    if (!this.held) {
+      const { centre, scale } = frameOf([moving, ...nodes.map(read)]), radius = this.scenery?.radius;
+      this.held = { centre, scale: radius ? 1 / radius : scale };
+    }
+    const due = nodes.filter((o) => {
+      const b = this.blocks.get(o);
+      return !b || b.still !== o.userData.still || b.sea !== moving.sea || !b.at.equals(o.matrixWorld);
+    });
+    // A few new ones are built over the next pictures, and shown together: until then the old ones stand.
+    const gradual = this.joined !== null && this.subject!.moving?.() === true && due.length < nodes.length * MOST_DUE && ++this.waited < MOST_WAIT;
+    let left = PER_PICTURE, built = 0;
+    for (const o of due) {
+      if (gradual && left <= 0) break;
+      const block = buildStill({ ...read(o), sea: moving.sea, frame: this.held });
+      this.blocks.set(o, { still: o.userData.still, sea: moving.sea, at: o.matrixWorld.clone(), block });
+      left -= Math.max(1, block.mesh.report.triangles);
+      built++;
+    }
+    if (built < due.length) return this.joined!.whole;
+    this.waited = 0;
+    const blocks = nodes.map((o) => this.blocks.get(o)!.block);
+    if (this.joined?.blocks.length !== blocks.length || blocks.some((b, i) => b !== this.joined!.blocks[i])) this.joined = { blocks, whole: joinStill(blocks) };
+    return this.joined.whole;
   }
 
   render(_scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {

@@ -178,6 +178,7 @@ flat in uint vOneSided;
 uniform vec2 uFrom;       // from this image's pixels to the sample's place in the picture
 uniform float uNear;
 uniform float uLift;      // lines and points: nearer by this share, to lie on faces and not in them
+uniform float uOver;      // nearer by this share: drawn over what stands still in the same plane
 layout(location = 0) out uint outPart;
 void main() {
   if (vOneSided == 1u && !gl_FrontFacing) discard;
@@ -189,7 +190,7 @@ void main() {
     // Edge on, a plane says little about its own depth.
     if (abs(exact - near) < 0.01 * near) near = exact;
   }
-  gl_FragDepth = clamp(near * uNear, 0.0, 1.0);
+  gl_FragDepth = clamp(near * (1.0 + uOver) * uNear, 0.0, 1.0);
   outPart = vPart;
 }`;
 

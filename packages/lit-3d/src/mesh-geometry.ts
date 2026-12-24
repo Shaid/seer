@@ -48,6 +48,15 @@ export interface MeshInput {
   frame?: { centre: readonly [number, number, number]; scale: number } | null;
 }
 
+/** What the numbers of parts, faces, groups and soft triangles start after, where others come first (still.ts). */
+export interface NumberBase {
+  parts: number;
+  faces: number;
+  groups: number;
+  soft: number;
+}
+export const NO_BASE: NumberBase = { parts: 0, faces: 0, groups: 0, soft: 0 };
+
 export interface LitMesh {
   /** Of the file's coordinates: a point p is (p − centre) · scale here. */
   centre: readonly [number, number, number];
@@ -71,6 +80,9 @@ export interface LitMesh {
   /** Triangles and parts of the cards, for `turnCards`; they are at rest here, with their x axis to the right. */
   cards: { triangles: { at: number; pivot: Vec3 }[]; parts: { part: number; pivot: Vec3 }[] } | null;
   report: { triangles: number; planes: number; soft: number; dropped: number };
+  /** How many faces and groups it has numbered, and what its numbers start after (`table` has its own rows only). */
+  numbers: { faces: number; groups: number };
+  base: NumberBase;
 }
 
 type Vec3 = readonly [number, number, number];
@@ -89,6 +101,9 @@ const CREASE = Math.cos((28 * Math.PI) / 180);
 export interface MeshOptions {
   /** Draw triangles in the file's order: no layers, no areas. */
   unordered?: boolean;
+  base?: NumberBase;
+  /** The lowest height of what is there besides. */
+  lowest?: number;
 }
 
 /** Numbers for points on a fine grid, in the order they are first met. */
@@ -133,7 +148,8 @@ class Union {
 }
 
 export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
-  const { centre, scale, lowest: bottom } = frame(m);
+  const { centre, scale, lowest: own } = frameOf([m]), under = Math.min(own, options.lowest ?? Infinity), bottom = Number.isFinite(under) ? under : 0;
+  const base = options.base ?? NO_BASE;
   const sea = m.sea ?? null, lowest = sea === null ? bottom : (sea - centre[1]) * scale;
   const card = (t: number) => m.onCard?.[t] ?? 0;
   const total = m.positions.length / 9;
@@ -227,6 +243,7 @@ export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
     if (known === undefined && !own) quick.set(fine, found);
   }
   const planeCount = planes.length / 4;
+  const faceNumber = (n: number) => (sea !== null && n === 1 ? 1 : n + base.faces);
 
   // Corners that coincide, for telling what is joined to what.
   const corner = new Int32Array(total * 3);
@@ -311,7 +328,7 @@ export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
   let softAt = 0;
   for (let part = 1; part < partFirst.length; part++) {
     const t = partFirst[part]!, o = part * PART_TEXELS * 4;
-    const group = numberOf(groups.find(groupOf(t)));
+    const group = base.groups + numberOf(groups.find(groupOf(t)));
     const e = m.emissive[t]!;
     if (isSoft[t]) {
       const n = [N[t * 3]!, N[t * 3 + 1]!, N[t * 3 + 2]!] as const;
@@ -319,7 +336,7 @@ export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
       table[o + 3] = KIND_SOFT + 8 * group;
       table[o + 7] = n[0] * P[t * 9]! + n[1] * P[t * 9 + 1]! + n[2] * P[t * 9 + 2]!;
       table.fill(1, o + 8, o + 11);
-      table[o + 15] = softAt;
+      table[o + 15] = base.soft + softAt;
       const rise = writeSoft(soft, softAt++, m, P, N, t);
       table[o + 17] = rise;
       for (let k = 0; k < 3; k++) table[o + 12 + k] = (m.colours[t * 9 + k]! + m.colours[t * 9 + 3 + k]! + m.colours[t * 9 + 6 + k]!) / 3;
@@ -330,7 +347,7 @@ export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
       for (let k = 0; k < 3; k++) table[o + 8 + k] = table[o + 12 + k] = m.colours[t * 9 + k]!;
     }
     table[o + 11] = e;
-    table[o + 16] = isSoft[t] ? planeCount + t + 1 : planeOf[t]! + 1;
+    table[o + 16] = faceNumber(isSoft[t] ? planeCount + t + 1 : planeOf[t]! + 1);
   }
   for (let i = 0; i < flatColours.size; i++) {
     const o = (partFirst.length + i) * PART_TEXELS * 4;
@@ -340,22 +357,22 @@ export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
   }
   // The floor, level and just under the lowest point. Its colour is set when it is drawn.
   const o = (parts - 1) * PART_TEXELS * 4;
-  table.set([0, 1, 0, KIND_FLOOR + 8 * (groupNumber.size + 1)], o);
+  table.set([0, 1, 0, KIND_FLOOR + 8 * (base.groups + groupNumber.size + 1)], o);
   table[o + 7] = lowest;
-  table[o + 16] = sea === null ? planeCount + total + 1 : 1;
+  table[o + 16] = faceNumber(sea === null ? planeCount + total + 1 : 1);
 
   const vertices = new Float32Array((shown * 3 + lineCount * 2 + pointCount) * MESH_FLOATS);
   let v = 0;
   const put = (from: Float32Array, at: number, part: number, moved: boolean) => {
     for (let k = 0; k < 3; k++) vertices[v++] = moved ? from[at + k]! : (from[at + k]! - centre[k]!) * scale;
-    vertices[v++] = part;
+    vertices[v++] = part < 0 ? part - base.parts : part + base.parts;
   };
   const casters = new Float32Array(order.length * 9), faces = new Float32Array(order.length), casterParts = new Float32Array(order.length);
   order.forEach((t, i) => {
     if (i < shown) for (let k = 0; k < 3; k++) put(P, t * 9 + k * 3, m.oneSided[t] ? -partOf[t]! : partOf[t]!, true);
     casters.set(P.subarray(t * 9, t * 9 + 9), i * 9);
-    faces[i] = isSoft[t] ? planeCount + t + 1 : planeOf[t]! + 1;
-    casterParts[i] = partOf[t]!;
+    faces[i] = faceNumber(isSoft[t] ? planeCount + t + 1 : planeOf[t]! + 1);
+    casterParts[i] = base.parts + partOf[t]!;
   });
   for (let i = 0; i < lineCount; i++) for (let k = 0; k < 2; k++) put(m.lines, i * 6 + k * 3, linePart[i]!, false);
   for (let i = 0; i < pointCount; i++) put(m.points, i * 3, pointPart[i]!, false);
@@ -373,24 +390,26 @@ export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
   return {
     sea: sea !== null, cards,
     centre, scale, lowest, table, parts, soft, vertices, casters, faces, casterParts,
+    base, numbers: { faces: planeCount + total + 1, groups: groupNumber.size + 1 },
     counts: { triangles: shown, lines: lineCount, points: pointCount },
     report: { triangles: order.length, planes: planeCount, soft: softCount, dropped: total - order.length },
   };
 }
 
 /** The middle and size of everything drawn. */
-function frame(m: MeshInput): { centre: [number, number, number]; scale: number; lowest: number } {
+export function frameOf(all: readonly MeshInput[]): { centre: [number, number, number]; scale: number; lowest: number } {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  for (const list of [m.positions, m.lines, m.points]) for (let i = 0; i < list.length; i++) {
+  for (const list of all.flatMap((m) => [m.positions, m.lines, m.points])) for (let i = 0; i < list.length; i++) {
     const v = list[i]!;
     if (v < lo[i % 3]!) lo[i % 3] = v;
     if (v > hi[i % 3]!) hi[i % 3] = v;
   }
-  if (!(hi[0]! >= lo[0]!)) return { centre: [0, 0, 0], scale: 1, lowest: 0 };
+  const held = all[0]?.frame;
+  if (!(hi[0]! >= lo[0]!)) return { centre: held ? [...held.centre] : [0, 0, 0], scale: held?.scale ?? 1, lowest: held ? Infinity : 0 };
   const centre = [0, 1, 2].map((k) => (lo[k]! + hi[k]!) / 2) as [number, number, number];
   const radius = Math.hypot(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!) / 2;
   const scale = radius > 0 ? 1 / radius : 1;
-  if (m.frame) return { centre: [...m.frame.centre], scale: m.frame.scale, lowest: (lo[1]! - m.frame.centre[1]) * m.frame.scale };
+  if (held) return { centre: [...held.centre], scale: held.scale, lowest: (lo[1]! - held.centre[1]) * held.scale };
   return { centre, scale, lowest: (lo[1]! - centre[1]) * scale };
 }
 

@@ -14,6 +14,7 @@ import {
   TRACE_FS, TRIS_PER_ROW,
 } from './shaders.js';
 import { PARTS_PER_ROW, PART_TEXELS, toLinear } from './parts.js';
+import { treeAfter, type StillWhole } from './still.js';
 
 /** What the scene looks like: the only taste in the renderer is here and in the shaders' two curves. */
 export interface LitLook {
@@ -110,11 +111,13 @@ export interface Target {
   h: number;
 }
 
-/** A float texture rewritten every frame, `perRow` records a row. */
-class DataTexture {
+/** A float texture rewritten every frame, but for the rows it is told to keep. */
+export class DataTexture {
   readonly texture: WebGLTexture;
   private rows = 0;
   private staging = new Float32Array(0);
+  private kept: Float32Array | null = null;
+  private keptStale = false;
   private readonly gl: WebGL2RenderingContext;
   private readonly width: number;
 
@@ -124,25 +127,37 @@ class DataTexture {
     this.texture = gl.createTexture()!;
   }
 
+  /** Full rows that stay as they are, at the head; what is uploaded goes after them. */
+  keep(data: Float32Array | null): void {
+    this.kept = data?.length ? data : null;
+    this.keptStale = true;
+  }
+
   upload(data: Float32Array): void {
     const gl = this.gl;
     const rowFloats = this.width * 4;
-    const rows = Math.max(1, Math.ceil(data.length / rowFloats));
+    const first = (this.kept?.length ?? 0) / rowFloats, rows = Math.max(1, Math.ceil(data.length / rowFloats));
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
-    if (rows > this.rows) {
-      this.rows = Math.max(rows, this.rows * 2);
-      this.staging = new Float32Array(this.rows * rowFloats);
+    if (rows * rowFloats > this.staging.length) this.staging = new Float32Array(Math.max(rows * rowFloats, this.staging.length * 2));
+    if (first + rows > this.rows) {
+      this.rows = Math.max(first + rows, Math.min(this.rows * 2, MOST_ROWS));
+      this.keptStale = true;
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, this.width, this.rows, 0, gl.RGBA, gl.FLOAT, null);
       nearest(gl);
     }
+    if (this.kept && this.keptStale) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.width, first, gl.RGBA, gl.FLOAT, this.kept);
+    this.keptStale = false;
     this.staging.set(data);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.width, rows, gl.RGBA, gl.FLOAT, this.staging);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, first, this.width, rows, gl.RGBA, gl.FLOAT, this.staging);
   }
 
   dispose(): void {
     this.gl.deleteTexture(this.texture);
   }
 }
+
+/** As tall as a texture may be anywhere. */
+const MOST_ROWS = 2048;
 
 function nearest(gl: WebGL2RenderingContext, filter: number = gl.NEAREST): void {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
@@ -197,6 +212,7 @@ export abstract class LitPasses {
   private readonly tris: DataTexture;
   private readonly spheres: DataTexture;
   protected targets: { key: string; vis: Target; aux: WebGLRenderbuffer; trace: Target; filtered: Target; image: Target; glow: Target[] } | null = null;
+  private still: StillWhole | null = null;
   private nodeCount = 0;
   private sphereCount = 0;
   private readonly timer: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
@@ -236,14 +252,22 @@ export abstract class LitPasses {
     void image;
   }
 
+  /** What stands still, for the trees uploaded from now on. */
+  protected keepTree(still: StillWhole | null): void {
+    this.still = still;
+    this.nodes.keep(still?.nodes ?? null);
+    this.tris.keep(still?.tris ?? null);
+  }
+
   protected uploadTree(tree: CasterTree, spheres: Float32Array): void {
-    this.nodes.upload(tree.nodes);
+    const { nodes, nodeCount } = this.still ? treeAfter(tree, this.still) : tree;
+    this.nodes.upload(nodes);
     this.tris.upload(tree.tris);
     this.spheres.upload(spheres.subarray(0, MAX_SPHERES * 4));
-    this.nodeCount = tree.nodeCount;
+    this.nodeCount = nodeCount;
     this.sphereCount = Math.min(MAX_SPHERES, Math.floor(spheres.length / 4));
-    this.stats.triangles = tree.triCount;
-    this.stats.nodes = tree.nodeCount;
+    this.stats.triangles = tree.triCount + (this.still?.triCount ?? 0);
+    this.stats.nodes = nodeCount;
   }
 
   /** Light the part numbers and put the picture on the canvas, in the rectangle `view` of it; `pixels`: as square pixels. */

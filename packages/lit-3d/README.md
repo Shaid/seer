@@ -45,6 +45,13 @@ It draws only when the picture would change: while the camera moves, at a qualit
 then once more, better, at rest. For a subject with parts that move, give `moving`: while it returns true, the
 model is read again for every picture. A scene (one with its own sky and sea) keeps the scale it had at first.
 
+### What stands still
+
+In a moving scene, mark what does not move, such as pieces of ground with the trees on them: give the node `userData.still`, any
+value. It and all in it are read once, and again only when the node is moved or the value changes, so a picture costs only what
+does move. New pieces are built over a few pictures and shown together. Without three.js: `buildStill`, `joinStill`, and
+the `base` option of `buildLitMesh`.
+
 ### Water
 
 The water floor, and a scene's sea, have waves and mirror the model in its own colours. The waves are a sum of 14 travelling
@@ -73,6 +80,7 @@ triangles that are not drawn but still cast shadows, for games that leave out fa
 | Normals | Used if they lean 2° to 50° from the face, otherwise the face is flat |
 | Lines, points | Drawn unlit in their own colour, hidden by what is in front |
 | Root extras `seaLevel`, `skyColour`, `seaColour` | A whole scene with its own sky and sea |
+| Root extra `radius` | In a scene with parts marked `still`, the size to take it for. Waves and contact shading follow from it. Without it, the size at first |
 | Node extras `billboard: "y"` | Turns to the camera where it is seen, and to the sun where it casts its shadow |
 
 Base colours are read as linear, as glTF says. For files that hold something else, pass a `PaintRule` with the

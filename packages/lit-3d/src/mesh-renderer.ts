@@ -6,11 +6,12 @@
  * round nothing is uploaded again and the caster tree is built once.
  */
 import { buildTree, refitTree, type CasterTree } from './bvh.js';
-import { LitPasses, program, type LitLook, type LitScene, type Program, type Uniforms } from './passes.js';
+import { DataTexture, LitPasses, program, type LitLook, type LitScene, type Program, type Uniforms } from './passes.js';
 import { LIT_LEVELS, type LitQuality, type Retro } from './quality.js';
 import { MESH_FS, MESH_VS, SOFT_PER_ROW, SOFT_TEXELS } from './shaders.js';
 import { PART_TEXELS, toLinear } from './parts.js';
 import { MESH_FLOATS, turnCards, type LitMesh } from './mesh-geometry.js';
+import type { StillWhole } from './still.js';
 
 type Vec3 = readonly [number, number, number];
 
@@ -53,6 +54,8 @@ const REACH = 2.5;
 /** Of the model's radius: the nearest depth drawn; the floor's gap under the model, and where it fades out. */
 const NEAR = 1e-4;
 const FLOOR_GAP = 2e-3;
+/** How much nearer what moves is taken to be than what stands still, as a share of its depth: a blob of paint on the ground is seen. */
+const OVER = 1e-5;
 const FLOOR_FADE = [1.2, 3.8] as const;
 /** In a scene, whose model is a whole landscape: contact shading's reach, how far the sea goes, and how much it mirrors. */
 const SCENE_REACH = 0.05;
@@ -76,7 +79,10 @@ export class MeshRenderer extends LitPasses {
   private readonly buffer: WebGLBuffer;
   private readonly floorVao: WebGLVertexArrayObject;
   private readonly floorBuffer: WebGLBuffer;
-  private readonly soft: WebGLTexture;
+  private readonly soft: DataTexture;
+  private readonly stillVao: WebGLVertexArrayObject;
+  private readonly stillBuffer: WebGLBuffer;
+  private whole: StillWhole | null = null;
   private readonly picture: WebGLTexture;
   private mesh: LitMesh | null = null;
   private tree: CasterTree | null = null;
@@ -93,13 +99,15 @@ export class MeshRenderer extends LitPasses {
   constructor(gl: WebGL2RenderingContext) {
     super(gl, { defines: '#define MESH', ids: gl.R32UI, aux: gl.DEPTH_COMPONENT32F, attach: gl.DEPTH_ATTACHMENT });
     this.vis = program(gl, MESH_VS, MESH_FS, '#define MESH');
-    this.soft = gl.createTexture()!;
+    this.soft = new DataTexture(gl, SOFT_PER_ROW * SOFT_TEXELS);
+    this.stillVao = gl.createVertexArray()!;
+    this.stillBuffer = gl.createBuffer()!;
     this.picture = gl.createTexture()!;
     this.vao = gl.createVertexArray()!;
     this.buffer = gl.createBuffer()!;
     this.floorVao = gl.createVertexArray()!;
     this.floorBuffer = gl.createBuffer()!;
-    for (const [vao, buffer] of [[this.vao, this.buffer], [this.floorVao, this.floorBuffer]] as const) {
+    for (const [vao, buffer] of [[this.vao, this.buffer], [this.floorVao, this.floorBuffer], [this.stillVao, this.stillBuffer]] as const) {
       gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       gl.enableVertexAttribArray(0);
@@ -109,10 +117,18 @@ export class MeshRenderer extends LitPasses {
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
   }
 
-  /** Take a model. One with the same triangles as the last, moved, keeps its tree. */
-  setMesh(mesh: LitMesh): void {
+  /** Take a model. One with the same triangles as the last, moved, keeps its tree. `still`: what it moves about in, whose `base` its numbers start after. */
+  setMesh(mesh: LitMesh, still: StillWhole | null = null): void {
     const gl = this.gl;
     this.claim();
+    if (still !== this.whole) {
+      this.whole = still;
+      this.keepTree(still);
+      this.parts.keep(still?.table ?? null);
+      this.soft.keep(still?.soft ?? null);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.stillBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, still?.vertices ?? new Float32Array(0), gl.STATIC_DRAW);
+    }
     this.vertices = mesh.cards ? mesh.vertices.slice() : null;
     this.table = mesh.cards ? mesh.table.slice() : mesh.table;
     this.turned = this.castTurned = '';
@@ -133,17 +149,14 @@ export class MeshRenderer extends LitPasses {
     this.uploadTree(this.tree!, new Float32Array(0));
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
-    const f = mesh.sea ? SEA : FLOOR_FADE[1], y = this.floorAt(), part = mesh.parts - 1;
+    const f = mesh.sea ? SEA : FLOOR_FADE[1], y = this.floorAt(), part = mesh.base.parts + mesh.parts - 1;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.floorBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-f, y, -f, part, -f, y, f, part, f, y, -f, part, f, y, f, part]), gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.soft);
-    const w = SOFT_PER_ROW * SOFT_TEXELS;
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, mesh.soft.length / 4 / w, 0, gl.RGBA, gl.FLOAT, mesh.soft);
-    for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
+    this.soft.upload(mesh.soft);
     gl.bindTexture(gl.TEXTURE_2D, null);
-    this.stats.parts = mesh.parts;
+    this.stats.parts = mesh.base.parts + mesh.parts;
     this.stats.instances = mesh.casters.length / 9;
     this.floor = '';
   }
@@ -281,10 +294,10 @@ export class MeshRenderer extends LitPasses {
     this.bindCamera(u);
     gl.uniformMatrix4fv(u.uClip!, false, this.clip(camera));
     gl.uniform1f(u.uNear!, NEAR);
+    gl.uniform1f(u.uOver!, 0);
     gl.uniform1f(u.uLift!, (6 * camera.half[1]) / h);
     // Points and lines are a pixel of the canvas or more, whatever the internal size.
     gl.uniform1f(u.uPoint!, Math.max(1, (2.5 * h) / 800));
-    const { triangles, lines, points } = mesh.counts;
     let calls = 0;
     for (let s = 0; s < (view.centre ? 1 : 4); s++) {
       const x = (s & 1) * w, y = (s >> 1) * h;
@@ -301,12 +314,16 @@ export class MeshRenderer extends LitPasses {
         gl.disable(gl.CULL_FACE);
         calls++;
       }
-      gl.bindVertexArray(this.vao);
-      const after = triangles * 3;
-      if (triangles) gl.drawArrays(gl.TRIANGLES, 0, after);
-      if (lines) gl.drawArrays(gl.LINES, after, lines * 2);
-      if (points) gl.drawArrays(gl.POINTS, after + lines * 2, points);
-      calls++;
+      for (const [vao, counts, over] of [[this.stillVao, this.whole?.counts, 0], [this.vao, mesh.counts, this.whole ? OVER : 0]] as const) {
+        if (!counts) continue;
+        const { triangles, lines, points } = counts, after = triangles * 3;
+        gl.bindVertexArray(vao);
+        gl.uniform1f(u.uOver!, over);
+        if (triangles) gl.drawArrays(gl.TRIANGLES, 0, after);
+        if (lines) gl.drawArrays(gl.LINES, after, lines * 2);
+        if (points) gl.drawArrays(gl.POINTS, after + lines * 2, points);
+        calls++;
+      }
     }
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.DEPTH_TEST);
@@ -345,7 +362,7 @@ export class MeshRenderer extends LitPasses {
   protected override bindMore(u: Uniforms): void {
     const gl = this.gl, view = this.view!;
     this.bindCamera(u);
-    this.bind(u.uSoft, 7, this.soft);
+    this.bind(u.uSoft, 7, this.soft.texture);
     if (u.uPicture) {
       this.bind(u.uPicture, 8, this.picture);
       gl.uniform1i(u.uHasPicture!, view.picture ? 1 : 0);
@@ -370,10 +387,10 @@ export class MeshRenderer extends LitPasses {
   override dispose(): void {
     super.dispose();
     const gl = this.gl;
-    gl.deleteTexture(this.soft);
+    this.soft.dispose();
     gl.deleteTexture(this.picture);
-    for (const b of [this.buffer, this.floorBuffer]) gl.deleteBuffer(b);
-    for (const v of [this.vao, this.floorVao]) gl.deleteVertexArray(v);
+    for (const b of [this.buffer, this.floorBuffer, this.stillBuffer]) gl.deleteBuffer(b);
+    for (const v of [this.vao, this.floorVao, this.stillVao]) gl.deleteVertexArray(v);
     gl.deleteProgram(this.vis.p);
     this.mesh = this.tree = this.vertices = this.table = null;
   }
