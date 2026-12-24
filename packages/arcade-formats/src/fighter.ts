@@ -129,7 +129,7 @@ export interface Velocity {
 }
 
 /** A held direction, towards or away from the opponent. */
-export const COMMAND_DIRECTIONS = ['forward', 'down-forward', 'down', 'down-back', 'back'] as const;
+export const COMMAND_DIRECTIONS = ['forward', 'down-forward', 'down', 'down-back', 'back', 'up-forward'] as const;
 export type CommandDirection = (typeof COMMAND_DIRECTIONS)[number];
 
 /**
@@ -141,16 +141,30 @@ export type SpecialCommand =
    * The directions one after another, each held alone, each within a drawn window of the one before; then a button
    * that goes down or up, within `lastTicks` (absent = one more drawn window). `margins[strength]` = ticks of the last
    * window that must be left.
+   *
+   * A button too late for its strength ends the command, unless `keepsLate`. A command whose move has begun may
+   * begin it again while time is left, unless `restarts`. With `lastAtOnce`, a button in the tick of the last
+   * direction is measured against `lastTicks`, not against the window before it. Buttons that go up count only in
+   * a tick in which none goes down.
    */
-  | { kind: 'sequence'; steps: CommandDirection[]; windows: number[]; lastTicks?: number; margins: number[] }
+  | {
+      kind: 'sequence'; steps: CommandDirection[]; windows: number[]; lastTicks?: number; margins: number[];
+      keepsLate?: boolean; restarts?: boolean; lastAtOnce?: boolean;
+    }
   /**
    * `hold` held for `holdTicks`, let go, then within a drawn window `to` (with `exact`, that direction alone) and a
    * button: at once if `atRelease`, else after that tick, within `buttonTicks` for the strongest button and
    * `decayTicks` more for each weaker one. `buttonTicks` 0: a button counts only while the stick is at `to`.
+   *
+   * With `margins`, the buttons have `lastTicks` from the arrival at `to`, as after a sequence, and `buttonTicks`
+   * and `decayTicks` say nothing (`keepsLate` as for a sequence).
+   * With `primed`, the first tick after a command starts over is not counted.
+   * With `pressesFirst`, buttons that go up count only in a tick in which none goes down.
    */
   | {
       kind: 'charge'; hold: 'back' | 'down'; holdTicks: number; windows: number[]; to: 'forward' | 'up';
       exact: boolean; atRelease: boolean; buttonTicks: number; decayTicks: number; releaseCounts: boolean;
+      lastTicks?: number; margins?: number[]; keepsLate?: boolean; primed?: boolean; pressesFirst?: boolean;
     }
   /** One button `presses` times, never more than `gaps[strength]` ticks apart. */
   | { kind: 'mash'; presses: number; gaps: number[] }
@@ -164,6 +178,8 @@ export interface ProjectileKind extends TitleOnly {
   sheet: string;
   /** Clip of that sheet shown while it flies; it loops or holds as the clip says. */
   clip: string;
+  /** Clip of that sheet shown once, where it was, when a contact has used it up. Absent = it just disappears. */
+  end?: string;
   /** Hit values of the attack boxes of that sheet. */
   attacks: Attack[];
   /** Contacts, with a fighter or another projectile, after which it is gone. */
@@ -417,12 +433,18 @@ const ticks = (c: Checker, o: Record<string, unknown>, key: string): void => {
     c.fail(`"${key}" must be a list of whole tick counts`);
 };
 
+/** Optional yes-or-no members. */
+function flags(c: Checker, m: Record<string, unknown>, keys: string[]): void {
+  for (const k of keys) if (m[k] !== undefined && typeof m[k] !== 'boolean') c.fail(`"${k}" must be true or false`);
+}
+
 function checkSpecialCommand(c: Checker, o: Record<string, unknown>, strengths: number): void {
   c.at('command', () => {
     const m = c.object(o.command);
     const kind = c.oneOf(m, 'kind', ['sequence', 'charge', 'mash', 'together']);
     if (kind === 'sequence') {
-      c.keys(m, ['kind', 'steps', 'windows', 'lastTicks', 'margins']);
+      c.keys(m, ['kind', 'steps', 'windows', 'lastTicks', 'margins', 'keepsLate', 'restarts', 'lastAtOnce']);
+      flags(c, m, ['keepsLate', 'restarts', 'lastAtOnce']);
       const steps = c.list(m, 'steps');
       if (steps.length === 0 || steps.some((s) => !COMMAND_DIRECTIONS.includes(s as CommandDirection)))
         c.fail('"steps" must be directions');
@@ -432,8 +454,13 @@ function checkSpecialCommand(c: Checker, o: Record<string, unknown>, strengths: 
     } else if (kind === 'charge') {
       c.keys(m, [
         'kind', 'hold', 'holdTicks', 'windows', 'to', 'exact', 'atRelease', 'buttonTicks', 'decayTicks',
-        'releaseCounts',
+        'releaseCounts', 'lastTicks', 'margins', 'keepsLate', 'primed', 'pressesFirst',
       ]);
+      flags(c, m, ['keepsLate', 'primed', 'pressesFirst']);
+      if (m.margins !== undefined) {
+        c.integers(m, 'margins', strengths, 0, 255);
+        c.integer(m, 'lastTicks', 1);
+      }
       c.oneOf(m, 'hold', ['back', 'down']);
       c.oneOf(m, 'to', ['forward', 'up']);
       c.integer(m, 'holdTicks', 1);
@@ -473,10 +500,11 @@ function checkSpecials(c: Checker, o: Record<string, unknown>, moves: Set<string
   if (o.projectiles !== undefined)
     c.each(o, 'projectiles', (v) => {
       const p = c.object(v);
-      c.keys(p, ['id', 'sheet', 'clip', 'attacks', 'hits']);
+      c.keys(p, ['id', 'sheet', 'clip', 'end', 'attacks', 'hits']);
       c.unique(projectiles, c.text(p, 'id'));
       c.path(p, 'sheet');
       c.text(p, 'clip');
+      if (p.end !== undefined) c.text(p, 'end');
       c.integer(p, 'hits', 1);
       checkAttacks(c, p, strengths);
     });
@@ -635,6 +663,7 @@ export function matchProjectile(kind: ProjectileKind, sheet: unknown): ArcadeShe
   if (!clip || clip.frames.length === 0) fail(`no clip "${kind.clip}" with frames`);
   const attacks = new Set(kind.attacks.map((a) => a.box));
   for (const b of attacks) if (s.boxes?.[b]?.kind !== 'attack') fail(`box ${b} is no attack box of the sheet`);
+  if (kind.end !== undefined && !s.clips.find((c) => c.id === kind.end)?.frames.length) fail(`no clip "${kind.end}" with frames`);
   for (const frame of clip!.frames)
     for (const b of frame.boxes ?? [])
       if (s.boxes![b]!.kind === 'attack' && !attacks.has(b)) fail(`attack box ${b} has no hit values`);

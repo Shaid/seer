@@ -17,6 +17,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
   kinds, a track per strength, loops), projectiles (each with its own `arcade.sheet`, checked by `matchProjectile`),
   cancel windows, `again` on a move, `knockdown` / `chip` on an attack, and `launch` on a move (projectiles let go by
   an ordinary move, with a limit). Older files stay valid.
+- `@seer-project/arcade-formats`: format version 1.4. A projectile may name the clip it ends with (`end`); commands may
+  keep waiting for a late button, start over, or prime a charge (`keepsLate`, `restarts`, `lastAtOnce`, `pressesFirst`,
+  `primed`, `lastTicks` and `margins` of a charge); `up-forward` is a command direction.
 - `@seer-project/arcade-formats` (new package): shared data formats for arcade
   games, version 1: `arcade.sheet` (pictures, palettes, timing, typed boxes),
   `arcade.tileset` and `arcade.stage`. Types and validators only, no

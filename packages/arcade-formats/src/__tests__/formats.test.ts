@@ -368,7 +368,7 @@ describe('colours and cells', () => {
 });
 
 /** A fighter with everything minor 2 and 3 added, and the sheet of his projectile. */
-function thrower(): { file: any; shot: any } {
+function thrower(): { file: Loose; shot: Loose } {
   const file = JSON.parse(JSON.stringify(fighter()));
   file.minor = 3;
   const v = file.versions[0];
@@ -411,8 +411,8 @@ describe('special moves and projectiles', () => {
       expect(() => matchFighter(file, sheet())).not.toThrow();
     }
   });
-  const v = (f: any): any => f.versions[0];
-  it.each<[string, (f: any) => void, RegExp]>([
+  const v = (f: Loose): Loose => f.versions[0];
+  it.each<[string, (f: Loose) => void, RegExp]>([
     ['unknown projectile', (f) => (v(f).specials[0].variants[0].spawn.projectile = 'bolt'), /no projectile "bolt"/],
     ['spawn after the track', (f) => (v(f).specials[0].variants[0].spawn.tick = 3), /tick/],
     ['path shorter than life', (f) => (v(f).moves[0].launch.spawns[1].life = 3), /path/],
@@ -430,6 +430,22 @@ describe('special moves and projectiles', () => {
     change(file);
     expect(() => validateFighter(file)).toThrow(message);
   });
+  it('takes the end clip of a projectile and the command rules of minor 4, and checks them', () => {
+    const { file, shot } = thrower();
+    const newer = (change: (command: Record<string, unknown>) => void): unknown => {
+      const copy = structuredClone(file);
+      copy.minor = FORMAT_MINOR;
+      change(copy.versions[0].specials[0].command);
+      return copy;
+    };
+    const kind = file.versions[0].projectiles[0];
+    expect(() => matchProjectile({ ...kind, end: kind.clip }, shot)).not.toThrow();
+    expect(() => matchProjectile({ ...kind, end: 'c9' }, shot)).toThrow(/no clip "c9"/);
+    const sequence = { kind: 'sequence', steps: ['down', 'up-forward'], windows: [10], margins: [0, 2] };
+    expect(() => validateFighter(newer((c) => Object.assign(c, sequence, { keepsLate: true, restarts: true, lastAtOnce: true })))).not.toThrow();
+    expect(() => validateFighter(newer((c) => Object.assign(c, sequence, { restarts: 1 })))).toThrow(/"restarts" must be true or false/);
+  });
+
   it('refuses a special that names no clip, and a projectile that does not fit its sheet', () => {
     const { file, shot } = thrower();
     v(file).specials[0].variants[0].clip = 'c9';
