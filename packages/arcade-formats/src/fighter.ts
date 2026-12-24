@@ -127,6 +127,11 @@ export interface Jump extends TitleOnly {
   landTicks: number;
   /** Highest point in whole pixels. */
   apex: number;
+  /**
+   * The source game adds only whole pixels to a position: each tick moves by the new speed, up and forward, rounded UP
+   * to a whole source pixel; the fraction stays in the speed. Absent = the fraction moves the actor too. (Minor 1.)
+   */
+  wholePixels?: true;
 }
 
 export interface HitRules extends TitleOnly {
@@ -211,7 +216,17 @@ function checkVersion(c: Checker, v: unknown, strengths: number): void {
     for (const k of ['forward', 'back', 'neutral'])
       c.at(k, () => {
         const one = c.object(j[k]);
-        c.keys(one, ['velocity', 'acceleration', 'startTicks', 'airTicks', 'landTicks', 'apex']);
+        c.keys(one, [
+          'velocity',
+          'acceleration',
+          'startTicks',
+          'airTicks',
+          'landTicks',
+          'apex',
+          'wholePixels',
+        ]);
+        if (one.wholePixels !== undefined && one.wholePixels !== true)
+          c.fail('"wholePixels" must be true or absent');
         checkVelocity(c, one, 'velocity');
         checkVelocity(c, one, 'acceleration');
         if ((one.velocity as Velocity).up <= 0 || (one.acceleration as Velocity).up >= 0)

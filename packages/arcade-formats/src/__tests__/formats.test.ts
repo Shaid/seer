@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FORMAT_MINOR,
   addBoxes,
   decodePixel,
   nameClips,
@@ -254,12 +255,25 @@ for (const [name, make, validate, breaks] of [
     it('ignores unknown fields only in a newer minor version', () => {
       const file = { ...make(), later: 1 };
       expect(() => validate(file)).toThrow(/unknown field "later"/);
-      expect(() => validate({ ...file, minor: 1 })).not.toThrow();
+      expect(() => validate({ ...file, minor: FORMAT_MINOR })).toThrow(/unknown field "later"/);
+      expect(() => validate({ ...file, minor: FORMAT_MINOR + 1 })).not.toThrow();
     });
     it('refuses things that are not a file', () => {
       for (const v of [null, undefined, [], 'x', 1, {}]) expect(() => validate(v)).toThrow();
     });
   });
+
+describe('a jump that moves by whole pixels', () => {
+  const withFlag = (value: unknown): unknown => {
+    const file = JSON.parse(JSON.stringify(fighter()));
+    file.versions[0].jump.neutral.wholePixels = value;
+    return file;
+  };
+  it('is allowed, and nothing else in that place', () => {
+    expect(() => validateFighter(withFlag(true))).not.toThrow();
+    expect(() => validateFighter(withFlag(false))).toThrow(/wholePixels/);
+  });
+});
 
 describe('a fighter and its sheet', () => {
   it('fit together', () => {

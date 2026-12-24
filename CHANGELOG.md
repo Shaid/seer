@@ -21,6 +21,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 - `@seer-project/arcade-formats`: `arcade.fighter` version 1 (`/fighter`):
   named clips, movement, moves and hit values for a sheet, with
   `validateFighter`, and `matchFighter` to check a fighter against its sheet.
+- `@seer-project/arcade-formats`: minor version 1. A jump of `arcade.fighter`
+  may say `wholePixels`: the source moves only by the whole-pixel part of a
+  speed. Files without it stay valid and mean what they meant.
 - `@seer-project/arcade-engine` (new package): `tickClip`, `moveAxis`,
   `boxesOverlap`, `penetrationX` and `pushApart`. A system enters only when the
   same function matches the original routines of two games.
