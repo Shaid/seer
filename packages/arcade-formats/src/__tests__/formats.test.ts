@@ -510,3 +510,32 @@ describe('grabs, poses and counted stages (minor 5)', () => {
     expect(() => matchFighter(other, sheet())).toThrow(/names no frame/);
   });
 });
+
+describe('circle and charge-sequence commands, supers and the meter (minor 6)', () => {
+  function metered(): Loose {
+    const { file } = thrower();
+    file.minor = FORMAT_MINOR;
+    const v = file.versions[0];
+    v.meter = 48;
+    v.specials[0].command = { kind: 'circle', turns: 1, windows: [9, 10], within: [13, 10] };
+    v.specials[0].super = true;
+    v.specials[0].variants[0].gains = [[0, 6]];
+    v.specials[1].command = { kind: 'charge-sequence', hold: 'back', holdTicks: 40, steps: ['forward', 'back', 'forward'], windows: [8], lastTicks: 14, margins: [1, 1], keepsLate: true };
+    return file;
+  }
+  const v = (f: Loose): Loose => f.versions[0];
+  it('are accepted and fit the sheet', () => {
+    expect(() => matchFighter(metered(), sheet())).not.toThrow();
+  });
+  it.each<[string, (f: Loose) => void, RegExp]>([
+    ['a circle of no turn', (f) => (v(f).specials[0].command.turns = 0), /turns/],
+    ['a charge sequence without steps', (f) => (v(f).specials[1].command.steps = []), /steps/],
+    ['a gain after the track', (f) => (v(f).specials[0].variants[0].gains = [[999, 1]]), /gains/],
+    ['a meter of no size', (f) => (v(f).meter = 0), /meter/],
+    ['a super that is false', (f) => (v(f).specials[0].super = false), /super/],
+  ])('refuses: %s', (_, change, message) => {
+    const file = metered();
+    change(file);
+    expect(() => validateFighter(file)).toThrow(message);
+  });
+});

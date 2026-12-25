@@ -13,6 +13,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- `@seer-project/arcade-formats`: format version 1.6. Commands may be a `circle` of the stick or a `charge-sequence`;
+  a special may be a `super` that needs the version's full `meter`, and a variant says what it `gains` for it.
+
 - `@seer-project/arcade-formats`: format versions 1.2 and 1.3. `arcade.fighter` can describe special moves (commands of four
   kinds, a track per strength, loops), projectiles (each with its own `arcade.sheet`, checked by `matchProjectile`),
   cancel windows, `again` on a move, `knockdown` / `chip` on an attack, and `launch` on a move (projectiles let go by

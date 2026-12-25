@@ -163,6 +163,8 @@ export interface Grab extends TitleOnly {
   track: [number, number, number][];
   victims: Record<string, GrabVictim>;
   source?: string;
+  /** What the throw adds to the holder's meter, by tick of `track`. (Minor 6.) */
+  gains?: [tick: number, amount: number][];
 }
 
 /**
@@ -228,7 +230,22 @@ export type SpecialCommand =
   /** One button `presses` times, never more than `gaps[strength]` ticks apart. */
   | { kind: 'mash'; presses: number; gaps: number[] }
   /** These buttons held at once. */
-  | { kind: 'together'; buttons: FighterButton[] };
+  | { kind: 'together'; buttons: FighterButton[] }
+  /**
+   * The stick `turns` times round: one of the four straight directions, then either one at right angles to it, then
+   * the opposites of the first two, and so on, each within a drawn window of the one before; other positions are
+   * passed over. Then a button that counts, at most `within[strength]` ticks after the last direction. (Minor 6.)
+   */
+  | { kind: 'circle'; turns: number; windows: number[]; within: number[] }
+  /**
+   * `hold` (any direction with it) held for `holdTicks`, let go, then the `steps` in turn, each within a drawn window.
+   * A button counts only while the last step is held; each tick it is held starts `lastTicks` again, so the command
+   * stays open that long after it was last held. (Minor 6.)
+   */
+  | {
+      kind: 'charge-sequence'; hold: 'back' | 'down'; holdTicks: number; steps: CommandDirection[]; windows: number[];
+      lastTicks: number; margins: number[]; keepsLate?: boolean;
+    };
 
 /** A thing a special move lets go of. Its pictures and boxes are a sheet of its own. */
 export interface ProjectileKind extends TitleOnly {
@@ -280,6 +297,8 @@ export interface SpecialVariant extends TitleOnly {
    * grab happens instead; else this variant's own clip and track. (Minor 5.)
    */
   grab?: string;
+  /** What the move adds to the meter, and in which tick of its track. (Minor 6.) */
+  gains?: [tick: number, amount: number][];
 }
 
 export interface Special extends TitleOnly {
@@ -288,6 +307,8 @@ export interface Special extends TitleOnly {
   command: SpecialCommand;
   /** Not while the fighter's own projectile is out. */
   noProjectile?: true;
+  /** Needs the version's meter full, and empties it. (Minor 6.) */
+  super?: true;
   confidence: Confidence;
   source?: string;
   /** Earlier specials of the list win when two commands complete in one tick. */
@@ -340,6 +361,8 @@ export interface FighterVersion extends TitleOnly {
   throws?: Throw[];
   /** (Minor 5.) */
   grabs?: Grab[];
+  /** Size of the meter that specials fill and supers empty; absent = the fighter has none. (Minor 6.) */
+  meter?: number;
   /** Pictures shown while held or thrown, by the keys the holders' grabs use. (Minor 5.) */
   poses?: Record<string, Pose>;
   attacks: Attack[];
@@ -383,6 +406,12 @@ function checkRange(c: Checker, o: Record<string, unknown>): void {
 const isTuples = (list: unknown[], length: number): boolean =>
   list.every((p) => Array.isArray(p) && p.length === length && p.every((n) => Number.isInteger(n)));
 
+function checkGains(c: Checker, o: Record<string, unknown>, length: number): void {
+  const gains = c.list(o, 'gains');
+  if (!isTuples(gains, 2) || (gains as number[][]).some(([t, n]) => t! < 0 || t! >= length || n! < 1))
+    c.fail('"gains" must be [tick of the track, amount] pairs');
+}
+
 /** Grabs and poses; returns the ids of the grabs. */
 function checkGrabs(c: Checker, o: Record<string, unknown>): Set<string> {
   if (o.poses !== undefined)
@@ -399,7 +428,7 @@ function checkGrabs(c: Checker, o: Record<string, unknown>): Set<string> {
   if (o.grabs !== undefined)
     c.each(o, 'grabs', (v) => {
       const g = c.object(v);
-      c.keys(g, ['id', 'commands', 'range', 'clip', 'track', 'victims', 'source']);
+      c.keys(g, ['id', 'commands', 'range', 'clip', 'track', 'victims', 'source', 'gains']);
       c.unique(ids, c.text(g, 'id'));
       c.text(g, 'clip');
       if (g.source !== undefined) c.text(g, 'source');
@@ -408,6 +437,7 @@ function checkGrabs(c: Checker, o: Record<string, unknown>): Set<string> {
       checkRange(c, g);
       const track = c.list(g, 'track');
       if (track.length === 0 || !isTuples(track, 3)) c.fail('"track" must be a list of [forward, up, turned]');
+      if (g.gains !== undefined) checkGains(c, g, track.length);
       c.at('victims', () => {
         for (const [slug, value] of Object.entries(c.object(g.victims)))
           c.at(slug, () => {
@@ -463,7 +493,7 @@ function checkCommand(c: Checker, o: Record<string, unknown>, stance: string): v
 function checkVersion(c: Checker, v: unknown, strengths: number): void {
   const o = c.object(v);
   c.keys(o, [
-    'id', 'name', 'walk', 'jump', 'throwable', 'clips', 'moves', 'throws', 'grabs', 'poses', 'attacks', 'specials',
+    'id', 'name', 'walk', 'jump', 'throwable', 'clips', 'moves', 'throws', 'grabs', 'poses', 'meter', 'attacks', 'specials',
     'projectiles', 'cancels',
   ]);
   if (o.name !== undefined) c.text(o, 'name');
@@ -540,6 +570,7 @@ function checkVersion(c: Checker, v: unknown, strengths: number): void {
       common(t);
       checkRange(c, t);
     });
+  if (o.meter !== undefined) c.integer(o, 'meter', 1);
   const grabs = checkGrabs(c, o);
   checkAttacks(c, o, strengths);
   checkSpecials(c, o, ids, grabs, strengths);
@@ -576,7 +607,7 @@ function flags(c: Checker, m: Record<string, unknown>, keys: string[]): void {
 function checkSpecialCommand(c: Checker, o: Record<string, unknown>, strengths: number): void {
   c.at('command', () => {
     const m = c.object(o.command);
-    const kind = c.oneOf(m, 'kind', ['sequence', 'charge', 'mash', 'together']);
+    const kind = c.oneOf(m, 'kind', ['sequence', 'charge', 'mash', 'together', 'circle', 'charge-sequence']);
     if (kind === 'sequence') {
       c.keys(m, ['kind', 'steps', 'windows', 'lastTicks', 'margins', 'keepsLate', 'restarts', 'lastAtOnce']);
       flags(c, m, ['keepsLate', 'restarts', 'lastAtOnce']);
@@ -608,6 +639,22 @@ function checkSpecialCommand(c: Checker, o: Record<string, unknown>, strengths: 
       c.keys(m, ['kind', 'presses', 'gaps']);
       c.integer(m, 'presses', 1);
       c.integers(m, 'gaps', strengths, 1, 255);
+    } else if (kind === 'circle') {
+      c.keys(m, ['kind', 'turns', 'windows', 'within']);
+      c.integer(m, 'turns', 1, 8);
+      ticks(c, m, 'windows');
+      c.integers(m, 'within', strengths, 0, 255);
+    } else if (kind === 'charge-sequence') {
+      c.keys(m, ['kind', 'hold', 'holdTicks', 'steps', 'windows', 'lastTicks', 'margins', 'keepsLate']);
+      flags(c, m, ['keepsLate']);
+      c.oneOf(m, 'hold', ['back', 'down']);
+      c.integer(m, 'holdTicks', 1);
+      const steps = c.list(m, 'steps');
+      if (steps.length === 0 || steps.some((s) => !COMMAND_DIRECTIONS.includes(s as CommandDirection)))
+        c.fail('"steps" must be directions');
+      ticks(c, m, 'windows');
+      c.integer(m, 'lastTicks', 1);
+      c.integers(m, 'margins', strengths, 0, 255);
     } else {
       c.keys(m, ['kind', 'buttons']);
       const buttons = c.list(m, 'buttons');
@@ -687,7 +734,8 @@ function checkSpecials(
   if (o.specials !== undefined)
     c.each(o, 'specials', (v) => {
       const s = c.object(v);
-      c.keys(s, ['id', 'name', 'command', 'noProjectile', 'confidence', 'source', 'variants']);
+      c.keys(s, ['id', 'name', 'command', 'noProjectile', 'super', 'confidence', 'source', 'variants']);
+      if (s.super !== undefined && s.super !== true) c.fail('"super" must be true or absent');
       c.unique(specials, c.text(s, 'id'));
       if (s.name !== undefined) c.text(s, 'name');
       if (s.source !== undefined) c.text(s, 'source');
@@ -697,7 +745,8 @@ function checkSpecials(
       const buttons = new Set<string>();
       c.each(s, 'variants', (v) => {
         const x = c.object(v);
-        c.keys(x, ['button', 'clip', 'track', 'loop', 'spawn', 'stages', 'grab']);
+        c.keys(x, ['button', 'clip', 'track', 'loop', 'spawn', 'stages', 'grab', 'gains']);
+        if (x.gains !== undefined) checkGains(c, x, c.list(x, 'track').length);
         if (x.grab !== undefined && !grabs.has(c.text(x, 'grab'))) c.fail('"grab" names no grab');
         c.unique(buttons, c.oneOf(x, 'button', FIGHTER_BUTTONS));
         c.text(x, 'clip');
