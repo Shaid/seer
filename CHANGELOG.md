@@ -13,6 +13,10 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- `@seer-project/arcade-formats`: format version 1.8. A special's variant with a grab may start only when the opponent
+  can be taken (`reachOnly`), or take him by a grab while it runs (`runGrab`); a sequence's last direction may have to be held
+  (`holdsLast`).
+
 - `@seer-project/arcade-formats`: format version 1.7. A `charge` command may say what a button newly pressed after
   the arrival is measured against (`lateMargin`); such a button starts the weakest variant. A version may say what a contact adds to its meter (`meterGains`). A `charge-sequence` may
   move on with its last direction (`advances`).

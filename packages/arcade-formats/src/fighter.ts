@@ -211,6 +211,11 @@ export type SpecialCommand =
   | {
       kind: 'sequence'; steps: CommandDirection[]; windows: number[]; lastTicks?: number; margins: number[];
       keepsLate?: boolean; restarts?: boolean; lastAtOnce?: boolean;
+      /**
+       * The last direction does not move on: every tick the stick has it (also as part of a diagonal) starts
+       * `lastTicks` again and takes a button; let go, none counts. (Minor 8.)
+       */
+      holdsLast?: boolean;
     }
   /**
    * `hold` held for `holdTicks`, let go, then within a drawn window `to` (with `exact`, that direction alone) and a
@@ -301,6 +306,16 @@ export interface SpecialVariant extends TitleOnly {
    * grab happens instead; else this variant's own clip and track. (Minor 5.)
    */
   grab?: string;
+  /**
+   * With `grab`: the move starts only if the opponent can be taken by it, as if the command had not been given
+   * otherwise (the button then does what it would have done). `track` is never shown. (Minor 8.)
+   */
+  reachOnly?: boolean;
+  /**
+   * A grab that runs: from tick `from` to tick `to` of `track` the opponent is taken by the grab `grab` (an id, as
+   * `grab` above) as soon as that grab's range, measured from where the fighter then is, holds him. (Minor 8.)
+   */
+  runGrab?: { grab: string; from: number; to: number };
   /** What the move adds to the meter, and in which tick of its track. (Minor 6.) */
   gains?: [tick: number, amount: number][];
 }
@@ -620,8 +635,8 @@ function checkSpecialCommand(c: Checker, o: Record<string, unknown>, strengths: 
     const m = c.object(o.command);
     const kind = c.oneOf(m, 'kind', ['sequence', 'charge', 'mash', 'together', 'circle', 'charge-sequence']);
     if (kind === 'sequence') {
-      c.keys(m, ['kind', 'steps', 'windows', 'lastTicks', 'margins', 'keepsLate', 'restarts', 'lastAtOnce']);
-      flags(c, m, ['keepsLate', 'restarts', 'lastAtOnce']);
+      c.keys(m, ['kind', 'steps', 'windows', 'lastTicks', 'margins', 'keepsLate', 'restarts', 'lastAtOnce', 'holdsLast']);
+      flags(c, m, ['keepsLate', 'restarts', 'lastAtOnce', 'holdsLast']);
       const steps = c.list(m, 'steps');
       if (steps.length === 0 || steps.some((s) => !COMMAND_DIRECTIONS.includes(s as CommandDirection)))
         c.fail('"steps" must be directions');
@@ -758,7 +773,18 @@ function checkSpecials(
       const buttons = new Set<string>();
       c.each(s, 'variants', (v) => {
         const x = c.object(v);
-        c.keys(x, ['button', 'clip', 'track', 'loop', 'spawn', 'stages', 'grab', 'gains']);
+        c.keys(x, ['button', 'clip', 'track', 'loop', 'spawn', 'stages', 'grab', 'gains', 'reachOnly', 'runGrab']);
+        flags(c, x, ['reachOnly']);
+        if (x.reachOnly !== undefined && x.grab === undefined) c.fail('"reachOnly" needs "grab"');
+        if (x.runGrab !== undefined) {
+          const r = c.object(x.runGrab);
+          c.keys(r, ['grab', 'from', 'to']);
+          if (!grabs.has(c.text(r, 'grab'))) c.fail('"runGrab" names no grab');
+          const length = c.list(x, 'track').length;
+          const { from, to } = r;
+          if (!Number.isInteger(from) || !Number.isInteger(to) || (from as number) < 0 || (from as number) > (to as number) || (to as number) >= length)
+            c.fail('"runGrab" must name ticks of the track, "from" not after "to"');
+        }
         if (x.gains !== undefined) checkGains(c, x, c.list(x, 'track').length);
         if (x.grab !== undefined && !grabs.has(c.text(x, 'grab'))) c.fail('"grab" names no grab');
         c.unique(buttons, c.oneOf(x, 'button', FIGHTER_BUTTONS));

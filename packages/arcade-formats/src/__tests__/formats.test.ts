@@ -543,3 +543,32 @@ describe('circle and charge-sequence commands, supers and the meter (minor 6)', 
     expect(() => validateFighter(file)).toThrow(message);
   });
 });
+
+describe('grabs in reach only and while running (minor 8)', () => {
+  function reaching(): Loose {
+    const { file } = thrower();
+    file.minor = FORMAT_MINOR;
+    const v = file.versions[0];
+    v.grabs = [{ id: 'toss', commands: [], range: { x: -48, y: -69, w: 48, h: 32 }, clip: 'c1', track: [[0, 0, 0]], victims: {} }];
+    v.specials[0].command = { kind: 'sequence', steps: ['forward', 'down', 'back'], windows: [8], margins: [0, 2], holdsLast: true };
+    v.specials[0].variants[0] = { ...v.specials[0].variants[0], track: [[0, 0], [1, 0], [2, 0]], grab: 'toss', reachOnly: true, runGrab: { grab: 'toss', from: 1, to: 2 } };
+    return file;
+  }
+  const variant = (f: Loose): Loose => f.versions[0].specials[0].variants[0];
+  it('are accepted and fit the sheet', () => {
+    expect(() => matchFighter(reaching(), sheet())).not.toThrow();
+  });
+  it.each<[string, (f: Loose) => void, RegExp]>([
+    ['reach only without a grab', (f) => delete variant(f).grab, /"reachOnly" needs "grab"/],
+    ['reach only that is no flag', (f) => (variant(f).reachOnly = 1), /"reachOnly" must be true or false/],
+    ['a running grab of an unknown grab', (f) => (variant(f).runGrab.grab = 'x'), /"runGrab" names no grab/],
+    ['a running grab past the track', (f) => (variant(f).runGrab.to = 3), /ticks of the track/],
+    ['a running grab that runs backwards', (f) => (variant(f).runGrab.from = 3), /ticks of the track/],
+    ['a misspelt tick', (f) => (variant(f).runGrab.until = 2), /unknown field "until"/],
+    ['a last direction held that is not true', (f) => (f.versions[0].specials[0].command.holdsLast = 1), /"holdsLast" must be true or false/],
+  ])('refuses: %s', (_, change, message) => {
+    const file = reaching();
+    change(file);
+    expect(() => validateFighter(file)).toThrow(message);
+  });
+});
