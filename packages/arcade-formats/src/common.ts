@@ -7,7 +7,7 @@ export const FORMAT_VERSION = 1;
  * Minor version. A minor bump only ADDS optional fields. A file with a newer minor version still loads (its unknown
  * fields are ignored); in a file of this minor version or older an unknown field is an error, so typos do not pass.
  */
-export const FORMAT_MINOR = 6;
+export const FORMAT_MINOR = 7;
 
 /** How sure the reverse engineering behind a value is, best first. */
 export const CONFIDENCES = ['confirmed', 'probable', 'hypothesis', 'unknown'] as const;

@@ -533,6 +533,10 @@ describe('circle and charge-sequence commands, supers and the meter (minor 6)', 
     ['a gain after the track', (f) => (v(f).specials[0].variants[0].gains = [[999, 1]]), /gains/],
     ['a meter of no size', (f) => (v(f).meter = 0), /meter/],
     ['a super that is false', (f) => (v(f).specials[0].super = false), /super/],
+    ['a late margin below none', (f) => (v(f).specials[1].command = {
+      kind: 'charge', hold: 'down', holdTicks: 40, windows: [8], to: 'up', exact: false, atRelease: true,
+      buttonTicks: 0, decayTicks: 0, releaseCounts: true, lastTicks: 12, margins: [0, 1], lateMargin: -1,
+    }), /lateMargin/],
   ])('refuses: %s', (_, change, message) => {
     const file = metered();
     change(file);

@@ -226,6 +226,8 @@ export type SpecialCommand =
       kind: 'charge'; hold: 'back' | 'down'; holdTicks: number; windows: number[]; to: 'forward' | 'up';
       exact: boolean; atRelease: boolean; buttonTicks: number; decayTicks: number; releaseCounts: boolean;
       lastTicks?: number; margins?: number[]; keepsLate?: boolean; primed?: boolean; pressesFirst?: boolean;
+      /** A button that goes down after the tick of the arrival starts the weakest variant, measured against this. (Minor 7.) */
+      lateMargin?: number;
     }
   /** One button `presses` times, never more than `gaps[strength]` ticks apart. */
   | { kind: 'mash'; presses: number; gaps: number[] }
@@ -245,6 +247,8 @@ export type SpecialCommand =
   | {
       kind: 'charge-sequence'; hold: 'back' | 'down'; holdTicks: number; steps: CommandDirection[]; windows: number[];
       lastTicks: number; margins: number[]; keepsLate?: boolean;
+      /** The last direction moves on: a button then counts within `lastTicks` wherever the stick is. (Minor 7.) */
+      advances?: boolean;
     };
 
 /** A thing a special move lets go of. Its pictures and boxes are a sheet of its own. */
@@ -363,6 +367,8 @@ export interface FighterVersion extends TitleOnly {
   grabs?: Grab[];
   /** Size of the meter that specials fill and supers empty; absent = the fighter has none. (Minor 6.) */
   meter?: number;
+  /** What a contact of one of his own attack boxes adds to the meter, by the attack's strength. (Minor 7.) */
+  meterGains?: { hit: number[]; block: number[] };
   /** Pictures shown while held or thrown, by the keys the holders' grabs use. (Minor 5.) */
   poses?: Record<string, Pose>;
   attacks: Attack[];
@@ -493,7 +499,7 @@ function checkCommand(c: Checker, o: Record<string, unknown>, stance: string): v
 function checkVersion(c: Checker, v: unknown, strengths: number): void {
   const o = c.object(v);
   c.keys(o, [
-    'id', 'name', 'walk', 'jump', 'throwable', 'clips', 'moves', 'throws', 'grabs', 'poses', 'meter', 'attacks', 'specials',
+    'id', 'name', 'walk', 'jump', 'throwable', 'clips', 'moves', 'throws', 'grabs', 'poses', 'meter', 'meterGains', 'attacks', 'specials',
     'projectiles', 'cancels',
   ]);
   if (o.name !== undefined) c.text(o, 'name');
@@ -571,6 +577,11 @@ function checkVersion(c: Checker, v: unknown, strengths: number): void {
       checkRange(c, t);
     });
   if (o.meter !== undefined) c.integer(o, 'meter', 1);
+  if (o.meterGains !== undefined) c.at('meterGains', () => {
+    const g = c.object(o.meterGains);
+    c.keys(g, ['hit', 'block']);
+    for (const k of ['hit', 'block']) c.integers(g, k, strengths, 0, 255);
+  });
   const grabs = checkGrabs(c, o);
   checkAttacks(c, o, strengths);
   checkSpecials(c, o, ids, grabs, strengths);
@@ -620,8 +631,9 @@ function checkSpecialCommand(c: Checker, o: Record<string, unknown>, strengths: 
     } else if (kind === 'charge') {
       c.keys(m, [
         'kind', 'hold', 'holdTicks', 'windows', 'to', 'exact', 'atRelease', 'buttonTicks', 'decayTicks',
-        'releaseCounts', 'lastTicks', 'margins', 'keepsLate', 'primed', 'pressesFirst',
+        'releaseCounts', 'lastTicks', 'margins', 'keepsLate', 'primed', 'pressesFirst', 'lateMargin',
       ]);
+      if (m.lateMargin !== undefined) c.integer(m, 'lateMargin', 0, 255);
       flags(c, m, ['keepsLate', 'primed', 'pressesFirst']);
       if (m.margins !== undefined) {
         c.integers(m, 'margins', strengths, 0, 255);
@@ -645,7 +657,8 @@ function checkSpecialCommand(c: Checker, o: Record<string, unknown>, strengths: 
       ticks(c, m, 'windows');
       c.integers(m, 'within', strengths, 0, 255);
     } else if (kind === 'charge-sequence') {
-      c.keys(m, ['kind', 'hold', 'holdTicks', 'steps', 'windows', 'lastTicks', 'margins', 'keepsLate']);
+      c.keys(m, ['kind', 'hold', 'holdTicks', 'steps', 'windows', 'lastTicks', 'margins', 'keepsLate', 'advances']);
+      flags(c, m, ['advances']);
       flags(c, m, ['keepsLate']);
       c.oneOf(m, 'hold', ['back', 'down']);
       c.integer(m, 'holdTicks', 1);

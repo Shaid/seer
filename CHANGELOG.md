@@ -13,6 +13,10 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- `@seer-project/arcade-formats`: format version 1.7. A `charge` command may say what a button newly pressed after
+  the arrival is measured against (`lateMargin`); such a button starts the weakest variant. A version may say what a contact adds to its meter (`meterGains`). A `charge-sequence` may
+  move on with its last direction (`advances`).
+
 - `@seer-project/arcade-formats`: format version 1.6. Commands may be a `circle` of the stick or a `charge-sequence`;
   a special may be a `super` that needs the version's full `meter`, and a variant says what it `gains` for it.
 
