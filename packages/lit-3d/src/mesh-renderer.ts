@@ -11,7 +11,9 @@ import { LIT_LEVELS, type LitQuality, type Retro } from './quality.js';
 import { MESH_FS, MESH_VS, SOFT_PER_ROW, SOFT_TEXELS } from './shaders.js';
 import { PART_TEXELS, toLinear } from './parts.js';
 import { MESH_FLOATS, turnCards, type LitMesh } from './mesh-geometry.js';
+import { NO_PARTICLES, farthestFirst, type ParticleCloud } from './particles.js';
 import type { StillWhole } from './still.js';
+import type { PointLight } from './types.js';
 
 type Vec3 = readonly [number, number, number];
 
@@ -38,6 +40,9 @@ export interface MeshView {
   scenery?: { sky: Vec3; sea: Vec3 } | null;
   /** Instead of the backdrop: a picture over the whole view, sRGB, top row first. Its pixels stay square and sharp. */
   picture?: { data: Uint8Array | Uint8ClampedArray; width: number; height: number } | null;
+  /** Smoke, flame and sparks, and the lights they and engines are, in the model's space. */
+  particles?: ParticleCloud | null;
+  lights?: readonly PointLight[];
   quality: LitQuality;
   /** At an old machine's resolution instead of the canvas's; `quality` is then not used. */
   retro?: Retro | null;
@@ -226,6 +231,7 @@ export class MeshRenderer extends LitPasses {
     const scale = retro ? Math.min(1, retro.lines / H) : quality.scale;
     const w = Math.max(1, Math.round(W * scale)), h = Math.max(1, Math.round(H * scale));
     this.draw(view, w, h, quality.div);
+    this.setParticles(view.particles?.count ? farthestFirst(view.particles, view.camera.forward) : NO_PARTICLES.data);
     this.light(this.scene(view), quality, [0, 0, W, H], view.pattern, !!retro);
     this.release();
     this.endTimer();
@@ -241,9 +247,10 @@ export class MeshRenderer extends LitPasses {
   }
 
   private scene(view: MeshView): LitScene {
-    const [, h] = this.size;
+    const [, h] = this.size, eye = this.eye(view.camera);
     return {
-      sun: view.sun, lights: [], look: { ...view.look, reach: view.look.reach * (this.mesh!.sea ? SCENE_REACH : REACH), sky: times(view.look.sky, FILL), bounce: times(view.look.bounce, FILL) }, scale: [1, 1],
+      sun: view.sun,
+      lights: (view.lights ?? []).map((l) => ({ ...l, position: [l.position[0] - eye[0], l.position[1] - eye[1], l.position[2] - eye[2]] as const })), look: { ...view.look, reach: view.look.reach * (this.mesh!.sea ? SCENE_REACH : REACH), sky: times(view.look.sky, FILL), bounce: times(view.look.bounce, FILL) }, scale: [1, 1],
       pixel: (2 * view.camera.half[1]) / h, centre: view.centre,
     };
   }
@@ -362,6 +369,7 @@ export class MeshRenderer extends LitPasses {
   protected override bindMore(u: Uniforms): void {
     const gl = this.gl, view = this.view!;
     this.bindCamera(u);
+    if (u.uClip) gl.uniformMatrix4fv(u.uClip, false, this.clip(view.camera));
     this.bind(u.uSoft, 7, this.soft.texture);
     if (u.uPicture) {
       this.bind(u.uPicture, 8, this.picture);

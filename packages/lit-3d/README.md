@@ -22,6 +22,15 @@ slot: the viewport's `RenderPath`.
 It does not support textures. It is not an `engine-3d` tier for that reason, and because its core needs no
 three.js.
 
+
+## Smoke, flame and sparks
+
+`MeshView.particles` (or `LitSubject.effects`) takes soft particles, `PARTICLE_FLOATS` numbers each: balls, or streaks with a
+tail, laid over the lit picture before its glow. They are hidden by the model gradually, so they do not cut into it; smoke
+takes the sun, the model's shadow and the lights; what glows feeds the glow. `Effects` makes them from what a host says is
+happening: `burn` for engines, `burst`, `smoke` and `kick`. It has no clock and no chance of its own, so a recording is the same
+each time. Particles cast no shadows and are not mirrored in water. `LitSubject.daylight` dims the sun and sky.
+
 ## In a mesh viewer
 
 ```ts

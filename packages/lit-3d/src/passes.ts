@@ -14,6 +14,7 @@ import {
   TRACE_FS, TRIS_PER_ROW,
 } from './shaders.js';
 import { PARTS_PER_ROW, PART_TEXELS, toLinear } from './parts.js';
+import { NO_PARTICLES, PARTICLE_FLOATS, PARTICLE_FS, PARTICLE_VS } from './particles.js';
 import { treeAfter, type StillWhole } from './still.js';
 
 /** What the scene looks like: the only taste in the renderer is here and in the shaders' two curves. */
@@ -80,6 +81,7 @@ export interface LitStats {
   parts: number;
   instances: number;
   drawCalls: number;
+  particles: number;
   triangles: number;
   nodes: number;
   /** ms on the CPU: the caster tree (built or refitted), and everything. */
@@ -220,7 +222,7 @@ export abstract class LitPasses {
   private querying = false;
   /** Called with a frame's GPU time in ms, a few frames later, where the browser can measure it. */
   onGpuTime: ((ms: number) => void) | null = null;
-  readonly stats: LitStats = { parts: 0, instances: 0, drawCalls: 0, triangles: 0, nodes: 0, treeMs: 0, refitted: false, cpuMs: 0, width: 0, height: 0 };
+  readonly stats: LitStats = { parts: 0, instances: 0, drawCalls: 0, particles: 0, triangles: 0, nodes: 0, treeMs: 0, refitted: false, cpuMs: 0, width: 0, height: 0 };
 
   constructor(gl: WebGL2RenderingContext, flavour: LitFlavour) {
     this.gl = gl;
@@ -250,6 +252,60 @@ export abstract class LitPasses {
   /** Light added to the shaded image before the glow. */
   protected addLight(image: Target): void {
     void image;
+  }
+
+  /** What is laid over the shaded image before the glow, furthest first (`farthestFirst`); in the space of the front end's camera, or the model's. */
+  private cloud: Float32Array = NO_PARTICLES.data;
+  private cloudVao: WebGLVertexArrayObject | null = null;
+  private cloudBuffer: WebGLBuffer | null = null;
+  private cloudProgram: Program | null = null;
+  protected setParticles(sorted: Float32Array): void {
+    this.cloud = sorted;
+  }
+
+  private drawParticles(scene: LitScene, image: Target): void {
+    const count = this.cloud.length / PARTICLE_FLOATS;
+    this.stats.particles = count;
+    if (!count) return;
+    const gl = this.gl, { look } = scene;
+    // Made when first wanted: most models have none.
+    this.cloudProgram ??= program(gl, PARTICLE_VS, PARTICLE_FS, this.flavour.defines);
+    if (!this.cloudVao) {
+      this.cloudVao = gl.createVertexArray()!;
+      this.cloudBuffer = gl.createBuffer()!;
+      gl.bindVertexArray(this.cloudVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.cloudBuffer);
+      for (let i = 0; i < PARTICLE_FLOATS / 4; i++) {
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i, 4, gl.FLOAT, false, PARTICLE_FLOATS * 4, i * 16);
+        gl.vertexAttribDivisor(i, 1);
+      }
+    }
+    gl.bindVertexArray(this.cloudVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.cloudBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, this.cloud, gl.STREAM_DRAW);
+    const { u } = this.cloudProgram;
+    this.use(this.cloudProgram, image);
+    this.bindScene(u, scene);
+    gl.uniform3f(u.uSunColour!, ...look.sun);
+    gl.uniform3f(u.uSky!, ...look.sky);
+    gl.uniform3f(u.uBounce!, ...look.bounce);
+    gl.uniform1f(u.uShadow!, look.shadow);
+    gl.uniform1f(u.uPixel!, scene.pixel);
+    gl.enable(gl.BLEND);
+    // Light goes over what is hidden. How much of a pixel's light glows is kept apart, in alpha, and only grows.
+    gl.colorMask(true, true, true, false);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniform1i(u.uGlowOnly!, 0);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+    gl.colorMask(false, false, false, true);
+    gl.blendEquation(gl.MAX);
+    gl.uniform1i(u.uGlowOnly!, 1);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.colorMask(true, true, true, true);
+    gl.disable(gl.BLEND);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
   }
 
   /** What stands still, for the trees uploaded from now on. */
@@ -308,6 +364,7 @@ export abstract class LitPasses {
     this.fullscreen();
     // 5. What the front end adds (the intro's halos).
     this.addLight(T.image);
+    this.drawParticles(scene, T.image);
     gl.bindVertexArray(this.emptyVao);
     // 6. Glow: down the pyramid, then back up, each size laid over the next.
     T.glow.forEach((to, i) => {
@@ -505,7 +562,9 @@ export abstract class LitPasses {
     this.queries = [];
     for (const t of [this.parts, this.nodes, this.tris, this.spheres]) t.dispose();
     gl.deleteVertexArray(this.emptyVao);
-    for (const p of [this.trace, this.filter, this.shade, this.glowFirst, this.glowDown, this.glowUp, this.finish, this.debugProgram]) if (p) gl.deleteProgram(p.p);
+    for (const p of [this.trace, this.filter, this.shade, this.glowFirst, this.glowDown, this.glowUp, this.finish, this.debugProgram, this.cloudProgram]) if (p) gl.deleteProgram(p.p);
+    gl.deleteBuffer(this.cloudBuffer);
+    gl.deleteVertexArray(this.cloudVao);
   }
 }
 

@@ -346,6 +346,9 @@ float bandAt(Part s, vec2 px) {
  * one fixed pattern, and the filter pass sums exactly one of each. A flat area so gets 16 times
  * the rays with no noise left over, and nothing in it depends on time.
  */
+/** What passes with a file of their own (particles.ts) share. */
+export const LIT_GLSL = { samples: SAMPLES, parts: PARTS, rays: RAYS, lights: LIGHTS } as const;
+
 export const TRACE_FS = `${HEAD}
 uniform usampler2D uVis;
 ${SAMPLES}${PARTS}${RAYS}${LIGHTS}
@@ -436,6 +439,9 @@ void main() {
     for (int k = 0; k < uRays.z; k++) {
       vec2 q = disc(float(slot + 16 * k), 16.0 * n) * r * 0.7;
       vec3 d = uLightPos[i].xyz + q.x * t + q.y * b - o;
+#ifdef MESH
+      d += uEye; // lights are given relative to it, as points are
+#endif
       float len = length(d);
       // Stop short of the glowing object, which would shadow its own light.
       if (!occluded(o, d / len, len - r * 1.25)) open += 1.0;

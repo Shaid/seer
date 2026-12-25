@@ -4,6 +4,8 @@ export * from './bvh.js';
 export * from './parts.js';
 export * from './shaders.js';
 export * from './passes.js';
+export * from './particles.js';
+export * from './effects.js';
 export * from './quality.js';
 export * from './settings.js';
 export * from './sun.js';

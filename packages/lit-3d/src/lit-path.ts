@@ -17,6 +17,8 @@ import { litUnsupported } from './passes.js';
 import { moveSun } from './sun.js';
 import { buildLitMesh, frameOf, framing, type LitMesh, type MeshInput } from './mesh-geometry.js';
 import { buildStill, joinStill, type StillBlock, type StillWhole } from './still.js';
+import { PARTICLE_FLOATS, type ParticleCloud } from './particles.js';
+import type { PointLight } from './types.js';
 import { MeshRenderer, type MeshView } from './mesh-renderer.js';
 import { asLinear, cameraOf, collect, openingOf, sceneryOf, type Materials, type PaintRule, type Scenery } from './three-scene.js';
 
@@ -38,6 +40,10 @@ export interface LitSubject {
   moving?: () => boolean;
   /** Seconds, for what moves by itself: the waves. Without it they stand still, and an idle picture costs nothing. */
   time?: () => number;
+  /** Smoke, flame and sparks as they are now (`PARTICLE_FLOATS`), and lights, in the scene's own units and place. */
+  effects?: () => { particles: ParticleCloud; lights: readonly PointLight[] };
+  /** How much of the day's light there is, 0 to 1: the sun's, the sky's and what is seen of the sky. */
+  daylight?: () => number;
   /** Draw at an old machine's resolution: its lines from top to bottom (`RETRO_LINES`). */
   retro?: number | null;
 }
@@ -110,8 +116,33 @@ export class LitPath implements RenderPath {
 
   /** The picture for a camera, at a quality level or the settings'. */
   view(camera: THREE.PerspectiveCamera, level: number): MeshView {
-    const { settings } = this;
-    return { camera: cameraOf(camera), look: lookOf(settings), sun: unit(moveSun(SUN, settings)), floor: settings.floor, scenery: this.scenery, time: this.subject?.time?.() ?? 0, quality: LIT_LEVELS[level]!, retro: this.subject?.retro ? { lines: this.subject.retro, smooth: settings.edges === 'smooth' } : null };
+    const { settings, scenery } = this, day = Math.min(1, Math.max(0, this.subject?.daylight?.() ?? 1)), look = lookOf(settings);
+    if (day < 1) {
+      // The sun goes before the sky does, and what is left of it is blue
+      look.sun = dim(look.sun, day * day, 0);
+      look.sky = dim(look.sky, day, 1);
+      look.bounce = dim(look.bounce, day, 1);
+    }
+    return { camera: cameraOf(camera), look, sun: unit(moveSun(SUN, settings)), floor: settings.floor, ...this.effects(),
+      scenery: scenery && day < 1 ? { ...scenery, sky: dim(scenery.sky, Math.sqrt(day), 0.5) } : scenery, time: this.subject?.time?.() ?? 0, quality: LIT_LEVELS[level]!, retro: this.subject?.retro ? { lines: this.subject.retro, smooth: settings.edges === 'smooth' } : null };
+  }
+
+  /** The scene's own effects, moved into the model's space. */
+  private effects(): Pick<MeshView, 'particles' | 'lights'> {
+    const now = this.subject?.effects?.(), mesh = this.mesh;
+    if (!now || !mesh) return {};
+    const { centre, scale } = mesh, { count } = now.particles, data = now.particles.data.slice(0, count * PARTICLE_FLOATS);
+    for (let i = 0; i < data.length; i += PARTICLE_FLOATS) {
+      for (let k = 0; k < 3; k++) {
+        data[i + k] = (data[i + k]! - centre[k]!) * scale;
+        data[i + 8 + k]! *= scale;
+      }
+      data[i + 3]! *= scale;
+    }
+    return {
+      particles: { data, count },
+      lights: now.lights.map((l) => ({ ...l, radius: l.radius * scale, position: [0, 1, 2].map((k) => (l.position[k]! - centre[k]!) * scale) as unknown as PointLight['position'] })),
+    };
   }
 
   /** Move the camera along its line of sight until the model fills the picture; into a scene, to a place low down in it. */
@@ -229,6 +260,10 @@ export class LitPath implements RenderPath {
     this.three.resetState();
   }
 }
+
+/** Less light, and by `blue` the more of it blue. */
+const dim = (c: readonly [number, number, number], by: number, blue: number): [number, number, number] =>
+  [c[0] * by * (1 - 0.45 * blue * (1 - by)), c[1] * by * (1 - 0.25 * blue * (1 - by)), c[2] * by];
 
 const unit = (v: readonly [number, number, number]): [number, number, number] => {
   const l = Math.hypot(...v);
