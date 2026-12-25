@@ -57,7 +57,7 @@ const isMesh = (o: THREE.Object3D): o is THREE.Mesh => (o as THREE.Mesh).isMesh 
 export function collect(root: THREE.Object3D, rule: PaintRule = asLinear, materials?: Materials, apart?: (o: THREE.Object3D) => boolean): MeshInput {
   root.updateWorldMatrix(true, false);
   const positions = new Floats(), normals = new Floats(), colours = new Floats(), emissive = new Floats(), layers = new Floats();
-  const lines = new Floats(), lineColours = new Floats(), points = new Floats(), pointColours = new Floats();
+  const lines = new Floats(), lineColours = new Floats(), points = new Floats(), pointColours = new Floats(), stars: number[] = [];
   const oneSided: number[] = [], sizes = new Floats(), onCard: number[] = [], cards: number[] = [];
   const cardOf = new Map<THREE.Object3D, number>();
   let sea: number | null = null;
@@ -120,6 +120,7 @@ export function collect(root: THREE.Object3D, rule: PaintRule = asLinear, materi
     if (isPoints(o)) {
       for (let i = 0; i < count; i++) {
         points.push3(...place(at(i)).toArray());
+        stars.push(o.userData.stars ? 1 : 0);
         pointColours.push3(...paint(own as THREE.Material, at(i), 'line').colour);
       }
       return;
@@ -181,7 +182,7 @@ export function collect(root: THREE.Object3D, rule: PaintRule = asLinear, materi
     positions: positions.done(), normals: anyNormals ? normals.done() : null, colours: colours.done(), emissive: emissive.done(),
     sizes: sizes.done(), onCard: Uint16Array.from(onCard), cards: Float32Array.from(cards), sea,
     layers: layers.done(), oneSided: Uint8Array.from(oneSided),
-    lines: lines.done(), lineColours: lineColours.done(), points: points.done(), pointColours: pointColours.done(),
+    lines: lines.done(), lineColours: lineColours.done(), points: points.done(), pointColours: pointColours.done(), stars: Uint8Array.from(stars),
   };
 }
 

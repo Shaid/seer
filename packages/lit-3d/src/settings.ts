@@ -53,7 +53,7 @@ export const DEFAULT_SETTINGS: Readonly<LitSettings> = {
   shadows: true, shadowDarkness: 1, contact: 1, contactReach: 1,
   sky: 1, bounce: 1, engines: 1, glow: 1, highlights: 1, exposure: 0,
   planet: 'bands', floor: 'ground', waves: 1, reflections: 1, quality: 'auto', edges: 'smooth',
-  lens: 'off', blur: 1, focus: 0, aperture: 'round',
+  lens: 'off', blur: 0.4, focus: 0, aperture: 'round',
 };
 
 type Key<T> = { [K in keyof LitSettings]: LitSettings[K] extends T ? K : never }[keyof LitSettings];

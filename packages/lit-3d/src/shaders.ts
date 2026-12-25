@@ -161,6 +161,8 @@ layout(location = 0) in vec4 aVertex; // position, part (negative: seen from the
 uniform mat4 uClip;
 uniform vec2 uShift;      // of the sample, in clip space
 uniform float uPoint;
+uniform sampler2D uParts;
+uniform vec2 uStars;      // how far stars are put back, in clip space, when the view is from beside the middle of the lens
 flat out uint vPart;
 flat out uint vOneSided;
 void main() {
@@ -168,6 +170,7 @@ void main() {
   vOneSided = aVertex.w < 0.0 ? 1u : 0u;
   gl_Position = uClip * vec4(aVertex.xyz, 1.0);
   gl_Position.xy += uShift * gl_Position.w;
+  if (uStars != vec2(0.0) && texelFetch(uParts, ivec2(int(vPart) % ${PARTS_PER_ROW} * ${PART_TEXELS}, int(vPart) / ${PARTS_PER_ROW}), 0).x > 0.5) gl_Position.xy += uStars * gl_Position.w;
   gl_PointSize = uPoint;
 }`;
 

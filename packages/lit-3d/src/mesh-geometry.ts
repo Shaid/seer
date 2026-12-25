@@ -42,6 +42,8 @@ export interface MeshInput {
   /** Three numbers a point, and its linear colour. */
   points: Float32Array;
   pointColours: Float32Array;
+  /** One a point: 1 if it is a star, which depth of field leaves sharp. */
+  stars?: Uint8Array | null;
   /** One a triangle: 1 if it is not drawn, but casts its shadow (a face the game leaves out from here). */
   unseen?: Uint8Array | null;
   /** The middle and scale to use, for a scene whose parts move about: its own would change with them, and the light's reach too. */
@@ -304,18 +306,20 @@ export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
   // The table: the backdrop, the triangles' parts, the lines' and points' colours, and the floor last.
   const flatColours = new Map<string, number>();
   const unlit: number[] = [];
-  const unlitPart = (c: Float32Array, i: number) => {
-    const key = `${c[i * 3]},${c[i * 3 + 1]},${c[i * 3 + 2]}`;
+  const starParts = new Set<number>();
+  const unlitPart = (c: Float32Array, i: number, star = 0) => {
+    const key = `${star},${c[i * 3]},${c[i * 3 + 1]},${c[i * 3 + 2]}`;
     let part = flatColours.get(key);
     if (part === undefined) {
       flatColours.set(key, (part = partFirst.length + flatColours.size));
       unlit.push(c[i * 3]!, c[i * 3 + 1]!, c[i * 3 + 2]!);
+      if (star) starParts.add(part);
     }
     return part;
   };
   const lineCount = m.lines.length / 6, pointCount = m.points.length / 3;
   const linePart = Array.from({ length: lineCount }, (_, i) => unlitPart(m.lineColours, i));
-  const pointPart = Array.from({ length: pointCount }, (_, i) => unlitPart(m.pointColours, i));
+  const pointPart = Array.from({ length: pointCount }, (_, i) => unlitPart(m.pointColours, i, m.stars?.[i]));
   const parts = partFirst.length + flatColours.size + 1;
   const table = new Float32Array(Math.ceil(parts / PARTS_PER_ROW) * PARTS_PER_ROW * PART_TEXELS * 4);
   const soft = new Float32Array(Math.max(1, Math.ceil(softCount / SOFT_PER_ROW)) * SOFT_PER_ROW * SOFT_TEXELS * 4);
@@ -351,6 +355,7 @@ export function buildLitMesh(m: MeshInput, options: MeshOptions = {}): LitMesh {
   }
   for (let i = 0; i < flatColours.size; i++) {
     const o = (partFirst.length + i) * PART_TEXELS * 4;
+    table[o] = starParts.has(partFirst.length + i) ? 1 : 0;
     table[o + 3] = KIND_UNLIT;
     table.set(unlit.slice(i * 3, i * 3 + 3), o + 8);
     table.set(unlit.slice(i * 3, i * 3 + 3), o + 12);

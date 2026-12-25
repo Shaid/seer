@@ -49,6 +49,8 @@ export interface MeshView {
   focus?: number | null;
   /** One picture of `of`, from one place on the lens: nothing is shown until the last, and then their average. */
   still?: { index: number; of: number } | null;
+  /** How far such a view was turned to keep its focus, which the stars are put back by. */
+  aside?: readonly [number, number];
   /** At an old machine's resolution instead of the canvas's; `quality` is then not used. */
   retro?: Retro | null;
   /** Seconds, for the waves. */
@@ -334,7 +336,12 @@ export class MeshRenderer extends LitPasses {
         gl.uniform1f(u.uOver!, over);
         if (triangles) gl.drawArrays(gl.TRIANGLES, 0, after);
         if (lines) gl.drawArrays(gl.LINES, after, lines * 2);
-        if (points) gl.drawArrays(gl.POINTS, after + lines * 2, points);
+        if (points) {
+          const [x, y] = view.aside ?? [0, 0];
+          gl.uniform2f(u.uStars!, x / camera.half[0], y / camera.half[1]);
+          gl.drawArrays(gl.POINTS, after + lines * 2, points);
+          gl.uniform2f(u.uStars!, 0, 0);
+        }
         calls++;
       }
     }
@@ -419,7 +426,7 @@ function onLens(view: MeshView): MeshView {
   if (!still || !focus || !look.blur) return view;
   const size = look.blur * focus * 2 * camera.half[1], [x, y] = lensPoint(still.index, still.of, look.aperture).map((v) => v * size) as [number, number];
   return {
-    ...view, pattern: still.index, look: { ...look, blur: look.blur / Math.sqrt(still.of) },
+    ...view, aside: [-x / focus, -y / focus], pattern: still.index, look: { ...look, blur: look.blur / Math.sqrt(still.of) },
     camera: { ...camera, eye: [0, 1, 2].map((k) => camera.eye[k]! + camera.right[k]! * x + camera.up[k]! * y) as unknown as Vec3, shift: [camera.shift[0] - x / focus, camera.shift[1] - y / focus] },
   };
 }

@@ -448,6 +448,7 @@ export abstract class LitPasses {
     const { nearness, tiles, spread, filled } = this.lens, P = this.lensPrograms;
     this.use(P.nearness, nearness);
     this.bindScene(P.nearness.u, scene);
+    gl.uniform1f(P.nearness.u.uInFocus!, scene.focus!);
     this.fullscreen();
     this.drawParticles(scene, nearness, true);
     gl.bindVertexArray(this.emptyVao);

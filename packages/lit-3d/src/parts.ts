@@ -7,7 +7,7 @@
  * interpolated or half-float positions.
  *
  * Six RGBA texels a part:
- *   0  shape numbers a.xyz (plane normal, sphere centre, cylinder end a), kind + 8·group
+ *   0  shape numbers a.xyz (plane normal, sphere centre, cylinder end a; unlit in a mesh: x is 1 for a star), kind + 8·group
  *   1  shape numbers b.xyz (cylinder end b; sphere: |c|² − r²), d (plane) or radius (sphere, end a)
  *   2  reflectance, linear RGB, and emissive 0-1
  *   3  the colour shown when unlit, linear RGB, and the radius at end b (a soft part: its triangle)

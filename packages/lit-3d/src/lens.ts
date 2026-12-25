@@ -60,10 +60,11 @@ float depthAt(uint id, vec2 px) {
 }
 `;
 
-/** Nearness, of the nearest sample in a pixel: a smoothed edge belongs to what is in front. */
+/** Nearness, of the nearest sample in a pixel: a smoothed edge belongs to what is in front. Stars are always in focus. */
 export const NEARNESS_FS = `${HEAD}
 uniform usampler2D uVis;
 ${LIT_GLSL.samples}${LIT_GLSL.parts}${DEPTH_AT}
+uniform float uInFocus;   // the distance
 out vec4 outNear;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
@@ -73,6 +74,12 @@ void main() {
   for (int s = 0; s < count; s++) {
     uint id = texelFetch(uVis, p + sampleOrigin(s), 0).r;
     if (s == 0 || id != last) depth = min(depth, depthAt(id, gl_FragCoord.xy + sampleOffset(s)));
+#ifdef MESH
+    if (id != 0u && (s == 0 || id != last)) {
+      Part star = partAt(id);
+      if (star.kind == 0 && star.a.x > 0.5) depth = min(depth, uInFocus);
+    }
+#endif
     last = id;
   }
   outNear = vec4(min(1.0 / depth, 6e4), 0.0, 0.0, 1.0);
