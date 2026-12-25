@@ -54,10 +54,11 @@ export class LitMode {
         this.panel = new LightingPanel(settings, (s) => {
           this.path?.setSettings(s);
           this.applicable();
-        }, () => this.show(false), { store: this.store });
+        }, () => this.show(false), { store: this.store, lens: true });
         this.element.append(this.panel.element);
         this.session.viewport.setRenderPath(this.path);
       }
+      this.path.target = this.session.viewport.controls.target;
       this.path.setSubject(subject);
       this.retro = !!subject.retro;
       this.applicable();

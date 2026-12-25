@@ -14,6 +14,7 @@ import { MESH_FLOATS, turnCards, type LitMesh } from './mesh-geometry.js';
 import { NO_PARTICLES, farthestFirst, type ParticleCloud } from './particles.js';
 import type { StillWhole } from './still.js';
 import type { PointLight } from './types.js';
+import { lensPoint } from './lens.js';
 
 type Vec3 = readonly [number, number, number];
 
@@ -44,6 +45,10 @@ export interface MeshView {
   particles?: ParticleCloud | null;
   lights?: readonly PointLight[];
   quality: LitQuality;
+  /** Distance from the eye, along the view, of what is in focus, in the file's units; without it everything is. */
+  focus?: number | null;
+  /** One picture of `of`, from one place on the lens: nothing is shown until the last, and then their average. */
+  still?: { index: number; of: number } | null;
   /** At an old machine's resolution instead of the canvas's; `quality` is then not used. */
   retro?: Retro | null;
   /** Seconds, for the waves. */
@@ -222,7 +227,7 @@ export class MeshRenderer extends LitPasses {
   render(asked: MeshView): void {
     if (!this.mesh) return;
     const gl = this.gl, t0 = performance.now(), { retro } = asked;
-    const view = retro && !retro.smooth ? { ...asked, centre: true } : asked;
+    const view = onLens(retro && !retro.smooth ? { ...asked, centre: true } : asked);
     const quality = retro ? LIT_LEVELS[0]! : view.quality;
     const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight;
     this.claim();
@@ -252,6 +257,7 @@ export class MeshRenderer extends LitPasses {
       sun: view.sun,
       lights: (view.lights ?? []).map((l) => ({ ...l, position: [l.position[0] - eye[0], l.position[1] - eye[1], l.position[2] - eye[2]] as const })), look: { ...view.look, reach: view.look.reach * (this.mesh!.sea ? SCENE_REACH : REACH), sky: times(view.look.sky, FILL), bounce: times(view.look.bounce, FILL) }, scale: [1, 1],
       pixel: (2 * view.camera.half[1]) / h, centre: view.centre,
+      focus: (view.focus ?? 0) * this.mesh!.scale, share: view.focus ? view.still ?? null : null,
     };
   }
 
@@ -402,6 +408,20 @@ export class MeshRenderer extends LitPasses {
     gl.deleteProgram(this.vis.p);
     this.mesh = this.tree = this.vertices = this.table = null;
   }
+}
+
+/**
+ * The view from its place on the lens, turned so that what is in focus stays where it is. Each picture is still
+ * blurred by the gap to the next place: the average then has no steps.
+ */
+function onLens(view: MeshView): MeshView {
+  const { still, focus, camera, look } = view;
+  if (!still || !focus || !look.blur) return view;
+  const size = look.blur * focus * 2 * camera.half[1], [x, y] = lensPoint(still.index, still.of, look.aperture).map((v) => v * size) as [number, number];
+  return {
+    ...view, pattern: still.index, look: { ...look, blur: look.blur / Math.sqrt(still.of) },
+    camera: { ...camera, eye: [0, 1, 2].map((k) => camera.eye[k]! + camera.right[k]! * x + camera.up[k]! * y) as unknown as Vec3, shift: [camera.shift[0] - x / focus, camera.shift[1] - y / focus] },
+  };
 }
 
 const times = (v: Vec3, k: number): Vec3 => [v[0] * k, v[1] * k, v[2] * k];

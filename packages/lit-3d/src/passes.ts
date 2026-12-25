@@ -16,6 +16,7 @@ import {
 import { PARTS_PER_ROW, PART_TEXELS, toLinear } from './parts.js';
 import { NO_PARTICLES, PARTICLE_FLOATS, PARTICLE_FS, PARTICLE_VS } from './particles.js';
 import { treeAfter, type StillWhole } from './still.js';
+import { APERTURES, COPY_FS, LENS_FILL_FS, LEAST_CAP, LENS_FS, MOST_BLUR, NEARNESS_FS, TILES_FS, type Aperture } from './lens.js';
 
 /** What the scene looks like: the only taste in the renderer is here and in the shaders' two curves. */
 export interface LitLook {
@@ -48,6 +49,9 @@ export interface LitLook {
   /** On everything in the view, before the tone curve. */
   exposure: number;
   planet: PlanetShading;
+  /** Depth of field, where the front end says what is in focus: radius of the disc of a point infinitely far away, as a share of the picture's height (0: none). */
+  blur: number;
+  aperture: Aperture;
 }
 
 /** How planets go from day to night: the game's three hard edges, one, or a smooth fade. */
@@ -75,6 +79,8 @@ export const DEFAULT_LOOK: LitLook = {
   mirror: 1,
   exposure: 1,
   planet: 'bands',
+  blur: 0,
+  aperture: 'round',
 };
 
 export interface LitStats {
@@ -184,6 +190,10 @@ export interface LitScene {
   /** Width of a pixel at depth 1. */
   pixel: number;
   centre?: boolean;
+  /** Depth that is in focus; without it everything is. */
+  focus?: number;
+  /** One of `of` pictures whose average is shown, after the last. */
+  share?: { index: number; of: number } | null;
 }
 
 /** What a front end's shaders and buffers differ in. */
@@ -214,6 +224,10 @@ export abstract class LitPasses {
   private readonly tris: DataTexture;
   private readonly spheres: DataTexture;
   protected targets: { key: string; vis: Target; aux: WebGLRenderbuffer; trace: Target; filtered: Target; image: Target; glow: Target[] } | null = null;
+  private lens: { key: string; nearness: Target; tiles: Target; spread: Target; filled: Target } | null = null;
+  private lensPrograms: Record<'nearness' | 'tiles' | 'spread' | 'fill', Program> | null = null;
+  private sum: Target | null = null;
+  private copy: Program | null = null;
   private still: StillWhole | null = null;
   private nodeCount = 0;
   private sphereCount = 0;
@@ -263,7 +277,8 @@ export abstract class LitPasses {
     this.cloud = sorted;
   }
 
-  private drawParticles(scene: LitScene, image: Target): void {
+  /** `nearness`: only how near they are, into the image of that. */
+  private drawParticles(scene: LitScene, image: Target, nearness = false): void {
     const count = this.cloud.length / PARTICLE_FLOATS;
     this.stats.particles = count;
     if (!count) return;
@@ -292,7 +307,15 @@ export abstract class LitPasses {
     gl.uniform3f(u.uBounce!, ...look.bounce);
     gl.uniform1f(u.uShadow!, look.shadow);
     gl.uniform1f(u.uPixel!, scene.pixel);
+    gl.uniform1i(u.uNearnessOnly!, nearness ? 1 : 0);
     gl.enable(gl.BLEND);
+    if (nearness) {
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+      gl.disable(gl.BLEND);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+      return;
+    }
     // Light goes over what is hidden. How much of a pixel's light glows is kept apart, in alpha, and only grows.
     gl.colorMask(true, true, true, false);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -366,11 +389,16 @@ export abstract class LitPasses {
     this.addLight(T.image);
     this.drawParticles(scene, T.image);
     gl.bindVertexArray(this.emptyVao);
+    let image = look.blur > 0 && scene.focus ? this.throughLens(scene, quality) : T.image;
+    if (scene.share) {
+      image = this.average(image, scene.share);
+      if (scene.share.index < scene.share.of - 1) return;
+    }
     // 6. Glow: down the pyramid, then back up, each size laid over the next.
     T.glow.forEach((to, i) => {
       const p = i === 0 ? this.glowFirst : this.glowDown;
       this.use(p, to);
-      this.bind(p.u.uImage, 0, (i === 0 ? T.image : T.glow[i - 1]!).textures[0]!);
+      this.bind(p.u.uImage, 0, (i === 0 ? image : T.glow[i - 1]!).textures[0]!);
       if (i > 0) gl.uniform2f(p.u.uSize!, to.w, to.h);
       this.fullscreen();
     });
@@ -392,13 +420,80 @@ export abstract class LitPasses {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.viewport(...view);
     gl.useProgram(this.finish.p);
-    this.bind(this.finish.u.uImage, 0, T.image.textures[0]!);
+    this.bind(this.finish.u.uImage, 0, image.textures[0]!);
     this.bind(this.finish.u.uGlowImage, 1, T.glow[0]!.textures[0]!);
     gl.uniform4f(this.finish.u.uView!, ...view);
     gl.uniform1f(this.finish.u.uGlowAmount!, look.spread);
     gl.uniform1f(this.finish.u.uExposure!, look.exposure);
     gl.uniform1i(this.finish.u.uPixels!, pixels ? 1 : 0);
     this.fullscreen();
+  }
+
+  /** The picture with depth of field (lens.ts). */
+  private throughLens(scene: LitScene, quality: LitQuality): Target {
+    const gl = this.gl, image = this.targets!.image, { w, h } = image, blur = scene.look.blur * h, most = Math.max(blur * LEAST_CAP, Math.min(h * MOST_BLUR, blur * 8)), tile = Math.max(4, Math.ceil(most));
+    const make = (fs: string) => program(gl, FULL_VS, fs, this.flavour.defines);
+    this.lensPrograms ??= { nearness: make(NEARNESS_FS), tiles: make(TILES_FS), spread: make(LENS_FS), fill: make(LENS_FILL_FS) };
+    const key = `${w}x${h}/${tile}`;
+    if (this.lens?.key !== key) {
+      this.freeLens();
+      this.lens = {
+        key,
+        nearness: target(gl, w, h, [gl.R16F]),
+        tiles: target(gl, Math.ceil(w / tile), Math.ceil(h / tile), [gl.R16F]),
+        spread: target(gl, w, h, [gl.RGBA16F, gl.R16F]),
+        filled: target(gl, w, h, [gl.RGBA16F], gl.LINEAR),
+      };
+    }
+    const { nearness, tiles, spread, filled } = this.lens, P = this.lensPrograms;
+    this.use(P.nearness, nearness);
+    this.bindScene(P.nearness.u, scene);
+    this.fullscreen();
+    this.drawParticles(scene, nearness, true);
+    gl.bindVertexArray(this.emptyVao);
+    const discs = (u: Uniforms) => {
+      this.bind(u.uNearness, 2, nearness.textures[0]!);
+      gl.uniform3f(u.uLens!, blur, scene.focus!, most);
+      gl.uniform1i(u.uTile!, tile);
+    };
+    this.use(P.tiles, tiles);
+    discs(P.tiles.u);
+    this.fullscreen();
+    this.use(P.spread, spread);
+    discs(P.spread.u);
+    this.bind(P.spread.u.uImage, 0, image.textures[0]!);
+    this.bind(P.spread.u.uTiles, 1, tiles.textures[0]!);
+    gl.uniform1i(P.spread.u.uMost!, quality.rays[0] >= 4 ? 192 : quality.scale === 1 ? 96 : 48);
+    gl.uniform1i(P.spread.u.uAperture!, APERTURES.indexOf(scene.look.aperture));
+    this.fullscreen();
+    this.use(P.fill, filled);
+    this.bind(P.fill.u.uImage, 0, spread.textures[0]!);
+    this.bind(P.fill.u.uGaps, 1, spread.textures[1]!);
+    this.fullscreen();
+    return filled;
+  }
+
+  /** The average of the pictures so far with this one. */
+  private average(image: Target, { index }: { index: number }): Target {
+    const gl = this.gl;
+    if (this.sum?.w !== image.w || this.sum.h !== image.h) {
+      if (this.sum) freeTarget(gl, this.sum);
+      this.sum = target(gl, image.w, image.h, [gl.RGBA16F], gl.LINEAR);
+    }
+    this.copy ??= program(gl, FULL_VS, COPY_FS, this.flavour.defines);
+    this.use(this.copy, this.sum);
+    this.bind(this.copy.u.uImage, 0, image.textures[0]!);
+    gl.enable(gl.BLEND);
+    gl.blendColor(0, 0, 0, 1 / (index + 1));
+    gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+    this.fullscreen();
+    gl.disable(gl.BLEND);
+    return this.sum;
+  }
+
+  private freeLens(): void {
+    if (this.lens) for (const t of [this.lens.nearness, this.lens.tiles, this.lens.spread, this.lens.filled]) freeTarget(this.gl, t);
+    this.lens = null;
   }
 
   protected bindScene(u: Uniforms, scene: LitScene): void {
@@ -497,6 +592,9 @@ export abstract class LitPasses {
   }
 
   private freeTargets(): void {
+    this.freeLens();
+    if (this.sum) freeTarget(this.gl, this.sum);
+    this.sum = null;
     const T = this.targets;
     if (!T) return;
     this.targets = null;
@@ -562,7 +660,7 @@ export abstract class LitPasses {
     this.queries = [];
     for (const t of [this.parts, this.nodes, this.tris, this.spheres]) t.dispose();
     gl.deleteVertexArray(this.emptyVao);
-    for (const p of [this.trace, this.filter, this.shade, this.glowFirst, this.glowDown, this.glowUp, this.finish, this.debugProgram, this.cloudProgram]) if (p) gl.deleteProgram(p.p);
+    for (const p of [this.trace, this.filter, this.shade, this.glowFirst, this.glowDown, this.glowUp, this.finish, this.debugProgram, this.cloudProgram, this.copy, ...Object.values(this.lensPrograms ?? {})]) if (p) gl.deleteProgram(p.p);
     gl.deleteBuffer(this.cloudBuffer);
     gl.deleteVertexArray(this.cloudVao);
   }

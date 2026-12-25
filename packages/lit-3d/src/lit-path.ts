@@ -19,6 +19,7 @@ import { buildLitMesh, frameOf, framing, type LitMesh, type MeshInput } from './
 import { buildStill, joinStill, type StillBlock, type StillWhole } from './still.js';
 import { PARTICLE_FLOATS, type ParticleCloud } from './particles.js';
 import type { PointLight } from './types.js';
+import { LENS_POINTS } from './lens.js';
 import { MeshRenderer, type MeshView } from './mesh-renderer.js';
 import { asLinear, cameraOf, collect, openingOf, sceneryOf, type Materials, type PaintRule, type Scenery } from './three-scene.js';
 
@@ -44,6 +45,8 @@ export interface LitSubject {
   effects?: () => { particles: ParticleCloud; lights: readonly PointLight[] };
   /** How much of the day's light there is, 0 to 1: the sun's, the sky's and what is seen of the sky. */
   daylight?: () => number;
+  /** Depth of field: the place in focus, in the scene; null: none now, as from a cockpit. Without it, `LitPath.target`. */
+  focus?: () => readonly [number, number, number] | null;
   /** Draw at an old machine's resolution: its lines from top to bottom (`RETRO_LINES`). */
   retro?: number | null;
 }
@@ -64,6 +67,10 @@ export class LitPath implements RenderPath {
   private changedAt = 0;
   private resting = false;
   private changes = 0;
+  /** What the camera turns round: in focus unless the subject says otherwise. */
+  target: THREE.Vector3 | null = null;
+  /** The still picture that is being made of views through the lens, and how many there are. */
+  private making: { view: MeshView; done: number } | null = null;
   /** Pictures drawn, for the checks. */
   draws = 0;
   mesh: LitMesh | null = null;
@@ -124,7 +131,14 @@ export class LitPath implements RenderPath {
       look.bounce = dim(look.bounce, day, 1);
     }
     return { camera: cameraOf(camera), look, sun: unit(moveSun(SUN, settings)), floor: settings.floor, ...this.effects(),
-      scenery: scenery && day < 1 ? { ...scenery, sky: dim(scenery.sky, Math.sqrt(day), 0.5) } : scenery, time: this.subject?.time?.() ?? 0, quality: LIT_LEVELS[level]!, retro: this.subject?.retro ? { lines: this.subject.retro, smooth: settings.edges === 'smooth' } : null };
+      scenery: scenery && day < 1 ? { ...scenery, sky: dim(scenery.sky, Math.sqrt(day), 0.5) } : scenery, time: this.subject?.time?.() ?? 0, quality: LIT_LEVELS[level]!, focus: look.blur ? this.focusOf(camera) : null, retro: this.subject?.retro ? { lines: this.subject.retro, smooth: settings.edges === 'smooth' } : null };
+  }
+
+  private focusOf(camera: THREE.PerspectiveCamera): number | null {
+    const at = this.subject?.focus ? this.subject.focus() : this.target?.toArray();
+    if (!at) return null;
+    const ahead = new THREE.Vector3(...at).applyMatrix4(camera.matrixWorldInverse).z * -1;
+    return ahead > 0 ? ahead * 2 ** this.settings.focus : null;
   }
 
   /** The scene's own effects, moved into the model's space. */
@@ -226,12 +240,33 @@ export class LitPath implements RenderPath {
       this.shownCamera = [...camera.matrixWorld.elements];
       this.changedAt = now;
       this.resting = false;
-    } else if (this.resting || now - this.changedAt < REST) return;
+    } else if (this.resting) {
+      this.refine();
+      return;
+    } else if (now - this.changedAt < REST) return;
     else this.resting = true;
     const { quality } = this.settings;
     const level = quality === 'auto' ? (this.resting ? Math.max(0, this.governor.level - 2) : this.governor.level) : LIT_CHOICES[quality];
     this.lit.onGpuTime = this.resting ? null : (ms) => this.governor.gpuTime(ms);
-    this.draw(this.view(camera, level));
+    const view = this.view(camera, level);
+    this.draw(view);
+    this.making = this.resting && view.focus ? { view: { ...view, quality: LIT_LEVELS[1]! }, done: 0 } : null;
+  }
+
+  /** One more view through the lens of a picture that stands still; after the last their average takes its place. */
+  private refine(): void {
+    const { making } = this;
+    if (!making) return;
+    this.lit.render({ ...making.view, still: { index: making.done++, of: LENS_POINTS } });
+    this.three.resetState();
+    if (making.done < LENS_POINTS) return;
+    this.making = null;
+    this.draws++;
+  }
+
+  /** Whether a better still picture is on its way. */
+  get refining(): boolean {
+    return this.making !== null;
   }
 
   /** Whether the camera is elsewhere by an amount that can be seen: the controls' damping creeps on long after. */

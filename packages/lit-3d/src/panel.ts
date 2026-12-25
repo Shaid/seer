@@ -57,6 +57,14 @@ const GROUPS: readonly { title: string; rows: readonly Row[] }[] = [
   ] },
 ];
 
+/** For hosts that say what is in focus (`PanelOptions.lens`). */
+const LENS: (typeof GROUPS)[number] = { title: 'Depth of field', rows: [
+  { key: 'lens', label: 'Depth of field', hint: 'Blurs what is nearer or farther than what the camera looks at; a still picture sharpens itself after a moment' },
+  { key: 'blur', label: 'Strength', show: percent },
+  { key: 'focus', label: 'Focus', show: (v) => (v === 0 ? 'subject' : `×${(2 ** v).toFixed(2 ** v < 10 ? 2 : 0)}`), hint: 'Right focuses beyond the subject, left in front of it' },
+  { key: 'aperture', label: 'Lens shape', hint: 'The shape that bright points out of focus take' },
+] };
+
 /** Settings that say nothing about a mesh, which has no planet bodies or engine lights. */
 export const NOT_FOR_MESHES: readonly string[] = ['planet', 'engines'];
 /** Settings that need water to show. */
@@ -105,6 +113,8 @@ export interface PanelOptions<T extends LitSettings = LitSettings> {
   rows?: readonly ExtraRow[];
   /** localStorage key the settings are remembered under. */
   store?: string;
+  /** With depth of field. */
+  lens?: boolean;
 }
 
 export const DEFAULT_STORE = 'seer-lit-settings';
@@ -160,7 +170,7 @@ export class LightingPanel<T extends LitSettings = LitSettings> {
       onClose();
     });
 
-    for (const g of GROUPS) {
+    for (const g of options.lens ? [...GROUPS, LENS] : GROUPS) {
       const el = make('fieldset');
       const legend = make('legend');
       legend.textContent = g.title;
@@ -239,7 +249,7 @@ export class LightingPanel<T extends LitSettings = LitSettings> {
         value.textContent = row.show(v);
         input.setAttribute('aria-valuetext', row.show(v));
         // The parts of a shadow mean nothing without one.
-        const off = !this.settings.shadows && (row.key === 'shadowDarkness' || row.key === 'softness');
+        const off = (!this.settings.shadows && (row.key === 'shadowDarkness' || row.key === 'softness')) || (this.settings.lens === 'off' && (row.key === 'blur' || row.key === 'focus'));
         el.classList.toggle('off', off);
         input.disabled = off;
       });

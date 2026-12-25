@@ -6,7 +6,7 @@
  * They cast no shadows and are not mirrored in water.
  */
 import { HEAD, LIT_GLSL } from './shaders.js';
-import { KIND_FLAT, KIND_FLOOR, KIND_SOFT } from './parts.js';
+import { DEPTH_AT } from './lens.js';
 
 /**
  * Floats a particle: position and radius; colour (linear) and cover (0 to 1); tail, from the position, and glow (0:
@@ -83,9 +83,10 @@ void main() {
 
 export const PARTICLE_FS = `${HEAD}
 uniform usampler2D uVis;
-${LIT_GLSL.samples}${LIT_GLSL.parts}${LIT_GLSL.rays}${LIT_GLSL.lights}
+${LIT_GLSL.samples}${LIT_GLSL.parts}${LIT_GLSL.rays}${LIT_GLSL.lights}${DEPTH_AT}
 uniform vec3 uSunColour;
 uniform bool uGlowOnly;   // the second time over: only how much of the light there is of what glows
+uniform bool uNearnessOnly; // for the lens: how near it is, as far as it covers
 uniform vec3 uSky;
 uniform vec3 uBounce;
 flat in vec4 vColour;
@@ -96,24 +97,6 @@ flat in float vRadius;
 flat in float vSun;
 in vec2 vAt;
 out vec4 outColour;
-/** How far off the scene is at a sample; nothing there: very far. */
-float depthAt(uint id, vec2 px) {
-  if (id == 0u) return 1e30;
-  Part s = partAt(id);
-  if (s.kind == 0) return 1e30;
-#ifdef MESH
-  if (s.kind == ${KIND_FLAT} || s.kind == ${KIND_SOFT} || s.kind == ${KIND_FLOOR}) {
-    float t = (s.b.w - dot(s.a.xyz, uEye)) / dot(s.a.xyz, rayOf(viewOf(px)));
-    return t > 0.0 ? t : 1e30;
-  }
-#endif
-  Hit h = hitOf(s, px);
-#ifdef MESH
-  return h.ok ? depthOf(h.p) : 1e30;
-#else
-  return h.ok ? h.p.z : 1e30;
-#endif
-}
 float hash(vec3 p) {
   p = fract(p * vec3(0.1031, 0.1030, 0.0973));
   p += dot(p, p.yxz + 33.33);
@@ -161,6 +144,10 @@ void main() {
   // Going through one, it thins out before the eye is in it.
   cover *= smoothstep(0.0, 1.5 * vRadius, z);
   if (cover < 0.002) discard;
+  if (uNearnessOnly) {
+    outColour = vec4(cover * min(1.0 / z, 6e4), 0.0, 0.0, cover);
+    return;
+  }
 #ifdef MESH
   vec3 facing = uAxes * n;
 #else

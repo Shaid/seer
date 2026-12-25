@@ -6,6 +6,7 @@ export * from './shaders.js';
 export * from './passes.js';
 export * from './particles.js';
 export * from './effects.js';
+export * from './lens.js';
 export * from './quality.js';
 export * from './settings.js';
 export * from './sun.js';

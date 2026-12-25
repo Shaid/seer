@@ -6,6 +6,7 @@
  */
 import type { LitQualityChoice } from './quality.js';
 import { DEFAULT_LOOK, type LitLook, type PlanetShading } from './passes.js';
+import { BLUR, type Aperture } from './lens.js';
 
 export interface LitSettings {
   /** Brightness of the sun. */
@@ -40,6 +41,11 @@ export interface LitSettings {
   quality: LitQualityChoice;
   /** Retro pictures: whether the edges of shapes are smoothed. */
   edges: 'smooth' | 'hard';
+  /** Depth of field: whether, how strong, how far beyond (or before) the subject it is focused, in doublings of the distance, and the shape of the lens's opening. */
+  lens: 'off' | 'on';
+  blur: number;
+  focus: number;
+  aperture: Aperture;
 }
 
 export const DEFAULT_SETTINGS: Readonly<LitSettings> = {
@@ -47,6 +53,7 @@ export const DEFAULT_SETTINGS: Readonly<LitSettings> = {
   shadows: true, shadowDarkness: 1, contact: 1, contactReach: 1,
   sky: 1, bounce: 1, engines: 1, glow: 1, highlights: 1, exposure: 0,
   planet: 'bands', floor: 'ground', waves: 1, reflections: 1, quality: 'auto', edges: 'smooth',
+  lens: 'off', blur: 1, focus: 0, aperture: 'round',
 };
 
 type Key<T> = { [K in keyof LitSettings]: LitSettings[K] extends T ? K : never }[keyof LitSettings];
@@ -76,6 +83,8 @@ export const RANGES: Readonly<Record<NumberKey, Range>> = {
   exposure: { min: -2, max: 2, step: 0.1 },
   waves: { min: 0, max: 3, step: 0.05 },
   reflections: { min: 0, max: 2, step: 0.05 },
+  blur: { min: 0.1, max: 4, step: 0.1 },
+  focus: { min: -3, max: 5, step: 0.05 },
 };
 
 export const CHOICES: { readonly [K in ChoiceKey]: readonly (readonly [LitSettings[K], string])[] } = {
@@ -83,6 +92,8 @@ export const CHOICES: { readonly [K in ChoiceKey]: readonly (readonly [LitSettin
   floor: [['ground', 'Ground'], ['water', 'Water'], ['off', 'None']],
   quality: [['auto', 'Automatic'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']],
   edges: [['smooth', 'Smooth'], ['hard', 'Hard']],
+  lens: [['off', 'Off'], ['on', 'On']],
+  aperture: [['round', 'Round'], ['blades', 'Six blades'], ['oval', 'Oval']],
 };
 
 /** Choices a host adds to the settings, for things only it can draw. */
@@ -162,5 +173,7 @@ export function lookOf(s: LitSettings): LitLook {
     mirror: d.mirror * s.reflections,
     exposure: 2 ** s.exposure,
     planet: s.planet,
+    blur: s.lens === 'on' ? BLUR * s.blur : 0,
+    aperture: s.aperture,
   };
 }
