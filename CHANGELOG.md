@@ -20,6 +20,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 - `@seer-project/arcade-formats`: format version 1.4. A projectile may name the clip it ends with (`end`); commands may
   keep waiting for a late button, start over, or prime a charge (`keepsLate`, `restarts`, `lastAtOnce`, `pressesFirst`,
   `primed`, `lastTicks` and `margins` of a charge); `up-forward` is a command direction.
+- `@seer-project/arcade-formats`: format version 1.5. `arcade.fighter` may describe throws and holds (`grabs`: the
+  holder's path, and per victim its path, pictures, damage and release), the pictures a fighter shows while held
+  (`poses`), a command throw (`grab` on a special's variant) and moves that go on in counted stages (`stages`).
 - `@seer-project/arcade-formats` (new package): shared data formats for arcade
   games, version 1: `arcade.sheet` (pictures, palettes, timing, typed boxes),
   `arcade.tileset` and `arcade.stage`. Types and validators only, no

@@ -123,6 +123,65 @@ export interface Attack extends TitleOnly {
   chip?: true;
 }
 
+/** A picture the fighter shows while another one holds or throws him: frame `frame` of clip `clip`. (Minor 5.) */
+export interface Pose {
+  clip: string;
+  frame: number;
+}
+
+/** What happens to one victim of a grab, tick by tick from the tick the grab begins. (Minor 5.) */
+export interface GrabVictim {
+  /** Keys of the victim's own {@link FighterVersion.poses}. */
+  poses: string[];
+  /**
+   * [forward, up, turned, pose] per tick. The place is in subpixels from where the holder stood, as the holder faced
+   * then; `turned` 1 = the victim faces away from that direction; `pose` indexes `poses`.
+   */
+  ticks: [number, number, number, number][];
+  /** [tick, damage] in the units of `rules.life`: the victim's life goes down in these ticks. */
+  hits: [number, number][];
+  /** The path ends with the victim lying on the ground; else he stands. */
+  down: boolean;
+  /** First tick in which the victim is let go. Until then neither of the two can be touched by others. */
+  free: number;
+  /** The holder's part with this victim: a clip and the path as long as it. Absent = the grab's own. */
+  holder?: { clip: string; track: [number, number, number][] };
+}
+
+/**
+ * A throw or hold. It needs a victim close enough (`range` against his `throwable` size); then both follow their
+ * paths. Victims are named by `<slug>`: a holder can only take those his list has. (Minor 5.)
+ */
+export interface Grab extends TitleOnly {
+  id: string;
+  /** Ordinary throws: the ways to ask for it from standing. Absent for one only a special move starts. */
+  commands?: MoveCommand[];
+  /** Reach, like {@link Throw.range}. */
+  range: { x: number; y: number; w: number; h: number };
+  clip: string;
+  /** Holder's [forward, up, turned] after each tick, as for a victim; its frames of `clip` last as long. */
+  track: [number, number, number][];
+  victims: Record<string, GrabVictim>;
+  source?: string;
+}
+
+/**
+ * A move that goes on in counted stages. Its track is: the start (to `from`), the stages one after another, for each
+ * stage the ticks that repeat it, and at `closing` the closing part. New presses of `buttons`, each at most `gap` ticks
+ * after the one before (or after the stage began), are counted per stage. Where a stage or its repeat ends: with
+ * `presses` or more the move goes on to the next stage (after the last: to the closing part); with fewer, while the gap
+ * is still open, the ticks `again` (from, to) are played round and round, without moving; else it goes to the closing
+ * part. The decision falls in the tick after a stage or its repeat ends, which shows the next part's first picture
+ * (`again[0]` where the move repeats once more). (Minor 5.)
+ */
+export interface Stages {
+  buttons: FighterButton[];
+  gap: number;
+  from: number;
+  closing: number;
+  ends: { tick: number; presses: number; again: [number, number] }[];
+}
+
 export interface Velocity {
   forward: number;
   up: number;
@@ -214,6 +273,13 @@ export interface SpecialVariant extends TitleOnly {
   /** While the command's button keeps being pressed at least every `gap` ticks, `to` jumps back to `from`. */
   loop?: { from: number; to: number; gap: number };
   spawn?: Spawn;
+  /** (Minor 5.) */
+  stages?: Stages;
+  /**
+   * A command throw: the id of a grab of this version. With a victim in its range when the command completes, the
+   * grab happens instead; else this variant's own clip and track. (Minor 5.)
+   */
+  grab?: string;
 }
 
 export interface Special extends TitleOnly {
@@ -272,6 +338,10 @@ export interface FighterVersion extends TitleOnly {
   clips: NamedClip[];
   moves: Move[];
   throws?: Throw[];
+  /** (Minor 5.) */
+  grabs?: Grab[];
+  /** Pictures shown while held or thrown, by the keys the holders' grabs use. (Minor 5.) */
+  poses?: Record<string, Pose>;
   attacks: Attack[];
   /** (Minor 2.) */
   specials?: Special[];
@@ -299,6 +369,74 @@ function checkVelocity(c: Checker, o: Record<string, unknown>, key: string): voi
   });
 }
 
+function checkRange(c: Checker, o: Record<string, unknown>): void {
+  c.at('range', () => {
+    const r = c.object(o.range);
+    c.keys(r, ['x', 'y', 'w', 'h']);
+    c.integer(r, 'x');
+    c.integer(r, 'y');
+    c.integer(r, 'w', 0);
+    c.integer(r, 'h', 0);
+  });
+}
+
+const isTuples = (list: unknown[], length: number): boolean =>
+  list.every((p) => Array.isArray(p) && p.length === length && p.every((n) => Number.isInteger(n)));
+
+/** Grabs and poses; returns the ids of the grabs. */
+function checkGrabs(c: Checker, o: Record<string, unknown>): Set<string> {
+  if (o.poses !== undefined)
+    c.at('poses', () => {
+      for (const [key, value] of Object.entries(c.object(o.poses)))
+        c.at(key, () => {
+          const p = c.object(value);
+          c.keys(p, ['clip', 'frame']);
+          c.text(p, 'clip');
+          c.integer(p, 'frame', 0);
+        });
+    });
+  const ids = new Set<string>();
+  if (o.grabs !== undefined)
+    c.each(o, 'grabs', (v) => {
+      const g = c.object(v);
+      c.keys(g, ['id', 'commands', 'range', 'clip', 'track', 'victims', 'source']);
+      c.unique(ids, c.text(g, 'id'));
+      c.text(g, 'clip');
+      if (g.source !== undefined) c.text(g, 'source');
+      if (g.commands !== undefined)
+        c.each(g, 'commands', (command) => checkCommand(c, { command }, 'stand'));
+      checkRange(c, g);
+      const track = c.list(g, 'track');
+      if (track.length === 0 || !isTuples(track, 3)) c.fail('"track" must be a list of [forward, up, turned]');
+      c.at('victims', () => {
+        for (const [slug, value] of Object.entries(c.object(g.victims)))
+          c.at(slug, () => {
+            const p = c.object(value);
+            c.keys(p, ['poses', 'ticks', 'hits', 'down', 'free', 'holder']);
+            if (p.holder !== undefined)
+              c.at('holder', () => {
+                const h = c.object(p.holder);
+                c.keys(h, ['clip', 'track']);
+                c.text(h, 'clip');
+                const own = c.list(h, 'track');
+                if (own.length === 0 || !isTuples(own, 3)) c.fail('"track" must be a list of [forward, up, turned]');
+              });
+            const poses = c.list(p, 'poses');
+            if (poses.some((n) => typeof n !== 'string')) c.fail('"poses" must be names');
+            const ticks = c.list(p, 'ticks') as number[][];
+            if (ticks.length === 0 || !isTuples(ticks, 4) || ticks.some((t) => t[3]! < 0 || t[3]! >= poses.length))
+              c.fail('"ticks" must be a list of [forward, up, turned, pose]');
+            const hits = c.list(p, 'hits') as number[][];
+            if (!isTuples(hits, 2) || hits.some((h) => h[0]! < 0 || h[0]! >= ticks.length || h[1]! < 0))
+              c.fail('"hits" must be a list of [tick, damage] inside the path');
+            if (typeof p.down !== 'boolean') c.fail('"down" must be true or false');
+            c.integer(p, 'free', 0, ticks.length);
+          });
+      });
+    });
+  return ids;
+}
+
 function checkCommand(c: Checker, o: Record<string, unknown>, stance: string): void {
   c.at('command', () => {
     const m = c.object(o.command);
@@ -324,7 +462,10 @@ function checkCommand(c: Checker, o: Record<string, unknown>, stance: string): v
 
 function checkVersion(c: Checker, v: unknown, strengths: number): void {
   const o = c.object(v);
-  c.keys(o, ['id', 'name', 'walk', 'jump', 'throwable', 'clips', 'moves', 'throws', 'attacks', 'specials', 'projectiles', 'cancels']);
+  c.keys(o, [
+    'id', 'name', 'walk', 'jump', 'throwable', 'clips', 'moves', 'throws', 'grabs', 'poses', 'attacks', 'specials',
+    'projectiles', 'cancels',
+  ]);
   if (o.name !== undefined) c.text(o, 'name');
   c.at('walk', () => {
     const w = c.object(o.walk);
@@ -397,17 +538,11 @@ function checkVersion(c: Checker, v: unknown, strengths: number): void {
       c.keys(t, ['command', 'clip', 'range', 'source']);
       checkCommand(c, t, 'stand');
       common(t);
-      c.at('range', () => {
-        const r = c.object(t.range);
-        c.keys(r, ['x', 'y', 'w', 'h']);
-        c.integer(r, 'x');
-        c.integer(r, 'y');
-        c.integer(r, 'w', 0);
-        c.integer(r, 'h', 0);
-      });
+      checkRange(c, t);
     });
+  const grabs = checkGrabs(c, o);
   checkAttacks(c, o, strengths);
-  checkSpecials(c, o, ids, strengths);
+  checkSpecials(c, o, ids, grabs, strengths);
 }
 
 function checkAttacks(c: Checker, o: Record<string, unknown>, strengths: number): void {
@@ -495,7 +630,35 @@ function checkSpawn(c: Checker, w: Record<string, unknown>, projectiles: Set<str
   if (!projectiles.has(name)) c.fail(`no projectile "${name}"`);
 }
 
-function checkSpecials(c: Checker, o: Record<string, unknown>, moves: Set<string>, strengths: number): void {
+function checkStages(c: Checker, x: Record<string, unknown>, length: number): void {
+  c.at('stages', () => {
+    const s = c.object(x.stages);
+    c.keys(s, ['buttons', 'gap', 'from', 'closing', 'ends']);
+    const buttons = c.list(s, 'buttons');
+    if (buttons.length === 0 || buttons.some((b) => !FIGHTER_BUTTONS.includes(b as FighterButton)))
+      c.fail('"buttons" must be buttons');
+    c.integer(s, 'gap', 1);
+    const closing = c.integer(s, 'closing', 0, length - 1);
+    let last = c.integer(s, 'from', 0, length - 2);
+    if (c.list(s, 'ends').length === 0) c.fail('"ends" must have at least one entry');
+    c.each(s, 'ends', (v) => {
+      const e = c.object(v);
+      c.keys(e, ['tick', 'presses', 'again']);
+      last = c.integer(e, 'tick', last + 1, closing);
+      c.integer(e, 'presses', 1);
+      c.integers(e, 'again', 2, last, closing);
+      if (!((e.again as number[])[0]! < (e.again as number[])[1]!)) c.fail('"again" must be [from, to]');
+    });
+  });
+}
+
+function checkSpecials(
+  c: Checker,
+  o: Record<string, unknown>,
+  moves: Set<string>,
+  grabs: Set<string>,
+  strengths: number,
+): void {
   const projectiles = new Set<string>();
   if (o.projectiles !== undefined)
     c.each(o, 'projectiles', (v) => {
@@ -534,7 +697,8 @@ function checkSpecials(c: Checker, o: Record<string, unknown>, moves: Set<string
       const buttons = new Set<string>();
       c.each(s, 'variants', (v) => {
         const x = c.object(v);
-        c.keys(x, ['button', 'clip', 'track', 'loop', 'spawn']);
+        c.keys(x, ['button', 'clip', 'track', 'loop', 'spawn', 'stages', 'grab']);
+        if (x.grab !== undefined && !grabs.has(c.text(x, 'grab'))) c.fail('"grab" names no grab');
         c.unique(buttons, c.oneOf(x, 'button', FIGHTER_BUTTONS));
         c.text(x, 'clip');
         const track = c.list(x, 'track');
@@ -547,6 +711,7 @@ function checkSpecials(c: Checker, o: Record<string, unknown>, moves: Set<string
             c.integer(l, 'to', from + 1, track.length);
             c.integer(l, 'gap', 1);
           });
+        if (x.stages !== undefined) checkStages(c, x, track.length);
         if (x.spawn !== undefined)
           c.at('spawn', () => {
             checkSpawn(c, c.object(x.spawn), projectiles, track.length - 1);
@@ -624,6 +789,12 @@ export function matchFighter(
       ...v.clips.map((c): [string, NamedClip] => [`clip "${c.name}"`, c]),
       ...v.moves.map((m): [string, Move] => [`move "${m.id}"`, m]),
       ...(v.throws ?? []).map((t): [string, Throw] => [`throw "${t.command.button}"`, t]),
+      ...(v.grabs ?? []).map((g): [string, Grab] => [`grab "${g.id}"`, g]),
+      ...(v.grabs ?? []).flatMap((g) =>
+        Object.entries(g.victims).flatMap(([slug, p]): [string, { clip: string }][] =>
+          p.holder ? [[`grab "${g.id}" of ${slug}`, p.holder]] : [],
+        ),
+      ),
       ...(v.specials ?? []).flatMap((x) =>
         x.variants.map((w): [string, SpecialVariant] => [`special "${x.id}" ${w.button}`, w]),
       ),
@@ -635,6 +806,9 @@ export function matchFighter(
       if (use.endFrame !== undefined && use.endFrame >= clip!.frames.length)
         fail(`${v.id}: ${what} ends at frame ${use.endFrame} of ${clip!.frames.length}`);
     }
+    for (const [key, pose] of Object.entries(v.poses ?? {}))
+      if (pose.frame >= (clips.get(pose.clip)?.frames.length ?? 0))
+        fail(`${v.id}: pose "${key}" names no frame of the sheet`);
     const attacks = new Set(v.attacks.map((a) => a.box));
     for (const b of attacks)
       if (s.boxes?.[b]?.kind !== 'attack') fail(`${v.id}: box ${b} is no attack box of the sheet`);

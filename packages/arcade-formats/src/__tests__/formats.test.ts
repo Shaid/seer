@@ -456,3 +456,57 @@ describe('special moves and projectiles', () => {
     expect(() => matchProjectile({ ...kind, attacks: [{ ...kind.attacks[0], box: 0 }] }, shot)).toThrow(/no attack box/);
   });
 });
+
+describe('grabs, poses and counted stages (minor 5)', () => {
+  function grabber(): Loose {
+    const { file } = thrower();
+    file.minor = FORMAT_MINOR;
+    const v = file.versions[0];
+    v.poses = { 'held.0': { clip: 'c0', frame: 0 } };
+    v.grabs = [{
+      id: 'toss',
+      commands: [{ button: 'hp', direction: 'forward' }],
+      range: { x: -48, y: -69, w: 48, h: 32 },
+      clip: 'c1',
+      track: [[0, 0, 0], [0, 0, 1]],
+      victims: {
+        demo: { poses: ['held.0'], ticks: [[256, 0, 0, 0], [512, 256, 1, 0]], hits: [[1, 20]], down: true, free: 1 },
+      },
+    }];
+    v.specials[0].variants[0].grab = 'toss';
+    v.specials[1].variants[0].track = [[0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0]];
+    v.specials[1].variants[0].stages = { buttons: ['lp', 'mp'], gap: 12, from: 0, closing: 5, ends: [{ tick: 1, presses: 3, again: [3, 4] }, { tick: 3, presses: 4, again: [4, 5] }] };
+    return file;
+  }
+  it('are accepted and fit the sheet', () => {
+    expect(() => matchFighter(grabber(), sheet())).not.toThrow();
+  });
+  const v = (f: Loose): Loose => f.versions[0];
+  it.each<[string, (f: Loose) => void, RegExp]>([
+    ['a command throw of an unknown grab', (f) => (v(f).specials[0].variants[0].grab = 'x'), /names no grab/],
+    ['a pose index outside the list', (f) => (v(f).grabs[0].victims.demo.ticks[0][3] = 1), /pose/],
+    ['a hit after the path', (f) => (v(f).grabs[0].victims.demo.hits = [[2, 1]]), /hits/],
+    ['a track without the turned value', (f) => (v(f).grabs[0].track = [[0, 0]]), /turned/],
+    ['a holder part without a path', (f) => (v(f).grabs[0].victims.demo.holder = { clip: 'c1', track: [] }), /track/],
+    ['two grabs of one id', (f) => v(f).grabs.push(v(f).grabs[0]), /toss/],
+    ['stages without a closing part', (f) => (v(f).specials[1].variants[0].stages.closing = 6), /closing/],
+    ['a repeat that runs backwards', (f) => (v(f).specials[1].variants[0].stages.ends[1].again = [5, 4]), /again/],
+    ['a misspelt field', (f) => (v(f).grabs[0].victim = {}), /unknown field "victim"/],
+  ])('refuses: %s', (_, change, message) => {
+    const file = grabber();
+    file.minor = 5;
+    change(file);
+    expect(() => validateFighter(file)).toThrow(message);
+  });
+  it('refuses a grab without its clip and a pose without its frame', () => {
+    const file = grabber();
+    v(file).grabs[0].victims.demo.holder = { clip: 'c9', track: [[0, 0, 0]] };
+    expect(() => matchFighter(file, sheet())).toThrow(/no clip .* "c9"/);
+    delete v(file).grabs[0].victims.demo.holder;
+    v(file).grabs[0].clip = 'c9';
+    expect(() => matchFighter(file, sheet())).toThrow(/no clip .* "c9"/);
+    const other = grabber();
+    v(other).poses['held.0'].frame = 99;
+    expect(() => matchFighter(other, sheet())).toThrow(/names no frame/);
+  });
+});
