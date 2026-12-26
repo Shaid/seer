@@ -190,7 +190,7 @@ export interface Velocity {
 }
 
 /** A held direction, towards or away from the opponent. */
-export const COMMAND_DIRECTIONS = ['forward', 'down-forward', 'down', 'down-back', 'back', 'up-forward'] as const;
+export const COMMAND_DIRECTIONS = ['forward', 'down-forward', 'down', 'down-back', 'back', 'up-forward', 'up'] as const;
 export type CommandDirection = (typeof COMMAND_DIRECTIONS)[number];
 
 /**
@@ -216,6 +216,11 @@ export type SpecialCommand =
        * `lastTicks` again and takes a button; let go, none counts. (Minor 8.)
        */
       holdsLast?: boolean;
+      /**
+       * In the tick the last direction arrives, only these buttons count, and any of them starts the variant of
+       * `starts`; the variants' own buttons count from the next tick on. (Minor 9.)
+       */
+      arrival?: { buttons: FighterButton[]; starts: FighterButton };
     }
   /**
    * `hold` held for `holdTicks`, let go, then within a drawn window `to` (with `exact`, that direction alone) and a
@@ -254,6 +259,10 @@ export type SpecialCommand =
       lastTicks: number; margins: number[]; keepsLate?: boolean;
       /** The last direction moves on: a button then counts within `lastTicks` wherever the stick is. (Minor 7.) */
       advances?: boolean;
+      /** The charge counts, and is not let go, only while the stick has `hold` without this direction. (Minor 9.) */
+      holdUnless?: 'forward';
+      /** The command does not start over when the move starts: another button in the window starts it again. (Minor 9.) */
+      runsOn?: boolean;
     };
 
 /** A thing a special move lets go of. Its pictures and boxes are a sheet of its own. */
@@ -328,6 +337,8 @@ export interface Special extends TitleOnly {
   noProjectile?: true;
   /** Needs the version's meter full, and empties it. (Minor 6.) */
   super?: true;
+  /** When this move starts, the commands of these specials start over (0x83d78). (Minor 9.) */
+  resets?: string[];
   confidence: Confidence;
   source?: string;
   /** Earlier specials of the list win when two commands complete in one tick. */
@@ -635,7 +646,7 @@ function checkSpecialCommand(c: Checker, o: Record<string, unknown>, strengths: 
     const m = c.object(o.command);
     const kind = c.oneOf(m, 'kind', ['sequence', 'charge', 'mash', 'together', 'circle', 'charge-sequence']);
     if (kind === 'sequence') {
-      c.keys(m, ['kind', 'steps', 'windows', 'lastTicks', 'margins', 'keepsLate', 'restarts', 'lastAtOnce', 'holdsLast']);
+      c.keys(m, ['kind', 'steps', 'windows', 'lastTicks', 'margins', 'keepsLate', 'restarts', 'lastAtOnce', 'holdsLast', 'arrival']);
       flags(c, m, ['keepsLate', 'restarts', 'lastAtOnce', 'holdsLast']);
       const steps = c.list(m, 'steps');
       if (steps.length === 0 || steps.some((s) => !COMMAND_DIRECTIONS.includes(s as CommandDirection)))
@@ -643,6 +654,13 @@ function checkSpecialCommand(c: Checker, o: Record<string, unknown>, strengths: 
       ticks(c, m, 'windows');
       if (m.lastTicks !== undefined) c.integer(m, 'lastTicks', 1);
       c.integers(m, 'margins', strengths, 0, 255);
+      if (m.arrival !== undefined) {
+        const a = c.object(m.arrival);
+        c.keys(a, ['buttons', 'starts']);
+        const buttons = c.list(a, 'buttons');
+        if (buttons.length === 0 || buttons.some((b) => !FIGHTER_BUTTONS.includes(b as FighterButton))) c.fail('"buttons" must be buttons');
+        c.oneOf(a, 'starts', FIGHTER_BUTTONS);
+      }
     } else if (kind === 'charge') {
       c.keys(m, [
         'kind', 'hold', 'holdTicks', 'windows', 'to', 'exact', 'atRelease', 'buttonTicks', 'decayTicks',
@@ -672,10 +690,12 @@ function checkSpecialCommand(c: Checker, o: Record<string, unknown>, strengths: 
       ticks(c, m, 'windows');
       c.integers(m, 'within', strengths, 0, 255);
     } else if (kind === 'charge-sequence') {
-      c.keys(m, ['kind', 'hold', 'holdTicks', 'steps', 'windows', 'lastTicks', 'margins', 'keepsLate', 'advances']);
+      c.keys(m, ['kind', 'hold', 'holdTicks', 'steps', 'windows', 'lastTicks', 'margins', 'keepsLate', 'advances', 'holdUnless', 'runsOn']);
       flags(c, m, ['advances']);
       flags(c, m, ['keepsLate']);
       c.oneOf(m, 'hold', ['back', 'down']);
+      if (m.holdUnless !== undefined) c.oneOf(m, 'holdUnless', ['forward']);
+      flags(c, m, ['runsOn']);
       c.integer(m, 'holdTicks', 1);
       const steps = c.list(m, 'steps');
       if (steps.length === 0 || steps.some((s) => !COMMAND_DIRECTIONS.includes(s as CommandDirection)))
@@ -762,7 +782,7 @@ function checkSpecials(
   if (o.specials !== undefined)
     c.each(o, 'specials', (v) => {
       const s = c.object(v);
-      c.keys(s, ['id', 'name', 'command', 'noProjectile', 'super', 'confidence', 'source', 'variants']);
+      c.keys(s, ['id', 'name', 'command', 'noProjectile', 'super', 'confidence', 'source', 'variants', 'resets']);
       if (s.super !== undefined && s.super !== true) c.fail('"super" must be true or absent');
       c.unique(specials, c.text(s, 'id'));
       if (s.name !== undefined) c.text(s, 'name');
@@ -817,6 +837,13 @@ function checkSpecials(
       const pair = x.ticks as number[];
       if (pair[1]! < pair[0]!) c.fail('"ticks" must be [from, to]');
     });
+  // Checked last: a special may name one that comes after it.
+  for (const v of Array.isArray(o.specials) ? o.specials : []) {
+    const { id, resets } = v as { id: string; resets?: unknown };
+    if (resets === undefined) continue;
+    if (!Array.isArray(resets) || resets.length === 0 || resets.some((r) => r === id || !specials.has(r as string)))
+      c.fail(`"resets" of "${id}" must name other specials`);
+  }
 }
 
 /** Checks a parsed `arcade.fighter` file and returns it typed. */

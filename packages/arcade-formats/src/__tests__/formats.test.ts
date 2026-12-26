@@ -572,3 +572,32 @@ describe('grabs in reach only and while running (minor 8)', () => {
     expect(() => validateFighter(file)).toThrow(message);
   });
 });
+
+describe('arrival buttons, a charge without a direction, and up (minor 9)', () => {
+  function commanded(): Loose {
+    const { file } = thrower();
+    file.minor = FORMAT_MINOR;
+    const v = file.versions[0];
+    v.specials[0].command = { kind: 'sequence', steps: ['down', 'up'], windows: [8], margins: [0, 0], arrival: { buttons: ['lk', 'mk'], starts: 'mp' } };
+    v.specials[1].command = { kind: 'charge-sequence', hold: 'down', holdUnless: 'forward', holdTicks: 60, steps: ['forward', 'back', 'up'], windows: [8], lastTicks: 10, margins: [0, 0], advances: true };
+    return file;
+  }
+  const command = (f: Loose, n: number): Loose => f.versions[0].specials[n].command;
+  it('are accepted and fit the sheet', () => {
+    expect(() => matchFighter(commanded(), sheet())).not.toThrow();
+  });
+  it.each<[string, (f: Loose) => void, RegExp]>([
+    ['an arrival without buttons', (f) => (command(f, 0).arrival.buttons = []), /"buttons" must be buttons/],
+    ['an arrival of an unknown button', (f) => (command(f, 0).arrival.buttons = ['xp']), /"buttons" must be buttons/],
+    ['an arrival that starts nothing known', (f) => (command(f, 0).arrival.starts = 'xp'), /starts/],
+    ['a misspelt arrival', (f) => (command(f, 0).arrival.start = 'lp'), /unknown field "start"/],
+    ['a charge without another direction', (f) => (command(f, 1).holdUnless = 'back'), /holdUnless/],
+    ['a reset of an unknown special', (f) => (f.versions[0].specials[0].resets = ['x']), /must name other specials/],
+    ['a reset of itself', (f) => (f.versions[0].specials[0].resets = [f.versions[0].specials[0].id]), /must name other specials/],
+    ['a command that runs on, not as a flag', (f) => (command(f, 1).runsOn = 1), /"runsOn" must be true or false/],
+  ])('refuses: %s', (_, change, message) => {
+    const file = commanded();
+    change(file);
+    expect(() => validateFighter(file)).toThrow(message);
+  });
+});

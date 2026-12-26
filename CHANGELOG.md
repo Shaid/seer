@@ -13,6 +13,11 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- `@seer-project/arcade-formats`: format version 1.9. A sequence may take other buttons in the tick of its last
+  direction than after it (`arrival`); a charge sequence's charge may exclude a direction (`holdUnless`) and need not start over when its move starts
+  (`runsOn`); a special may start other commands over (`resets`); `up` is a
+  command direction.
+
 - `@seer-project/arcade-formats`: format version 1.8. A special's variant with a grab may start only when the opponent
   can be taken (`reachOnly`), or take him by a grab while it runs (`runGrab`); a sequence's last direction may have to be held
   (`holdsLast`).
